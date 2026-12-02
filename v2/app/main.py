@@ -1,17 +1,32 @@
 import time
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
+from app.core.redis import get_redis_client
 from app.domains.alerts.router import router as alerts_router
 from app.domains.analytics.router import router as analytics_router
 from app.domains.auth.router import router as auth_router
+from app.domains.realtime.bridge import RedisDeltaBridge
 from app.domains.realtime.router import router as realtime_router
 from app.domains.scada.router import router as scada_router
 
-app = FastAPI(title="Hetu SCADA API v2", version=settings.app_version)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
+    bridge = RedisDeltaBridge(redis=get_redis_client())
+    bridge.start()
+    try:
+        yield
+    finally:
+        await bridge.stop()
+
+
+app = FastAPI(title="Hetu SCADA API v2", version=settings.app_version, lifespan=lifespan)
 app.include_router(auth_router)
 app.include_router(scada_router)
 app.include_router(alerts_router)

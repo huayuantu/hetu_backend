@@ -95,15 +95,17 @@ async def main() -> None:
         # 5. WebSocket snapshot + stale check on isolated site_id=999999
         test_site = 999999
         now_ts = int(time.time())
-        await publish_points(
-            redis,
-            site_id=test_site,
-            points=[
-                TelemetryPoint(id=80001, v=34.25, ts=now_ts, q="good"),
-                TelemetryPoint(id=80002, v=1.18, ts=now_ts - 60, q="good"),
-            ],
+        # Seed initial snapshot directly into Redis Hash before subscribing
+        await redis.hset(
+            latest_hash_key(test_site),
+            mapping={
+                "80001": json.dumps({"id": 80001, "v": 34.25, "ts": now_ts, "q": "good"}),
+                "80002": json.dumps({"id": 80002, "v": 1.18, "ts": now_ts - 60, "q": "good"}),
+            },
         )
-        async with websockets.connect(f"{BASE_WS}/api/v2/ws/realtime?token={token}", proxy=None) as ws:
+        async with websockets.connect(
+            f"{BASE_WS}/api/v2/ws/realtime?token={token}", proxy=None
+        ) as ws:
             await ws.send(
                 json.dumps(
                     {
@@ -117,8 +119,19 @@ async def main() -> None:
             snap = json.loads(await ws.recv())
             by_id = {p["id"]: p for p in snap["points"]}
             assert by_id[80001]["q"] == "good" and by_id[80002]["q"] == "stale"
+
+            # Verify cross-process Redis Pub/Sub -> FastAPI RedisDeltaBridge -> WebSocket delta push!
+            await publish_points(
+                redis,
+                site_id=test_site,
+                points=[TelemetryPoint(id=80001, v=35.88, ts=now_ts + 2, q="good")],
+            )
+            delta = json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0))
+            assert delta["type"] == "delta"
+            assert delta["points"][0]["id"] == 80001
+            assert delta["points"][0]["v"] == 35.88
         await redis.delete(latest_hash_key(test_site))
-        print("[WS] PASS real WebSocket snapshot + stale detection")
+        print("[WS] PASS real WebSocket snapshot + stale + cross-process Redis Pub/Sub delta push")
 
     await redis.aclose()
     print("\nALL L3 REAL-ENV READONLY SMOKE CHECKS PASSED!")
