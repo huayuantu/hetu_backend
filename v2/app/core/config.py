@@ -1,0 +1,28 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file="../.env", extra="ignore")
+
+    app_version: str = "2.0.0"
+    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5433/hetu"
+    redis_url: str = "redis://localhost:6380/0"
+
+    jwt_secret: str = "hetu-scada-v2-dev-jwt-secret-change-in-production-32bytes"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 30
+    refresh_token_expire_days: int = 30
+
+    login_max_attempts: int = 5
+    login_lock_seconds: int = 900
+
+    webauthn_rp_id: str = "localhost"
+    webauthn_rp_name: str = "Hetu SCADA Control Center"
+    webauthn_origin: str = "http://localhost:3000"
+
+    grm_poll_interval_seconds: int = 5
+    grm_stale_threshold_seconds: int = 15
+    grm_batch_size: int = 200
+
+
+settings = Settings()
