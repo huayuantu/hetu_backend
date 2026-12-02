@@ -6,9 +6,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.domains.auth.router import router as auth_router
+from app.domains.realtime.router import router as realtime_router
 
 app = FastAPI(title="Hetu SCADA API v2", version=settings.app_version)
 app.include_router(auth_router)
+app.include_router(realtime_router)
 
 app.add_middleware(
     CORSMiddleware,
