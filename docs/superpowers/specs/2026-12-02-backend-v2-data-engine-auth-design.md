@@ -95,14 +95,16 @@ PLC / GRM ──▶ 单进程 asyncio 采集器                         │
   - `alert`：Alertmanager Webhook 到达或某操作员确认告警时实时广播（`{ action: "firing" | "resolved" | "acked", notify }`），前端无需再 30 秒轮询告警。
   - `command_status`：控制指令状态变化广播（`{ commandId, siteId, variableId, status, actualValue, operator }`）。
 
-### 3.4 控制指令闭环（Two-way RPC）
+### 3.4 控制指令闭环（Two-way RPC，含脉冲/电平分层）
 - **接口**：`POST /api/v2/sites/{site_id}/commands`
 - **请求体**：`{ variable_id, target_value, reason? }`（校验 `control` 站点权限）
-- **执行状态机**：
-  1. 写入 `scada_command_audit`（状态 `PENDING`），立即返回 `commandId`；
-  2. 异步调用 GRM 写入 PLC；
-  3. 写入成功后立即触发一次主动回读，刷新 Redis 快照，更新审计表为 `CONFIRMED`，并通过 WebSocket 广播给该站所有在线大屏与操作台；
-  4. 若超过设定超时（默认 8 秒）或写入异常，标记 `TIMEOUT` / `FAILED` 并广播错误详情。
+- **脉冲（Pulse）与电平（Level）三层职责划分**：
+  - **数据层（PostgreSQL 元数据）**：沿用 `scada_variable.pulse: bool`（可选扩展 `pulse_ms` 默认 `2000`）描述点位物理特性。
+  - **后端应用服务层（`CommandService`）**：脉冲动作的唯一执行与兜底责任人（严禁交给前端发 `1` 后定时发 `0`，防止客户端断网导致 PLC 线圈卡死；亦不硬编码进底层 `AsyncGrmClient` 驱动锁内）：
+    - **电平变量（`pulse=False`）**：写审计表 `PENDING` → 调用 GRM `OP=W` 写入目标值 → 单点快速回读更新 Redis 快照 → 更新为 `CONFIRMED` 并通过 WebSocket 广播 `command_status`。
+    - **脉冲变量（`pulse=True`）**：写审计表 `PULSING` 并在 Redis 记录未归零脉冲锁（拒绝同一变量并发重复触发）→ 调用 GRM 写 `1` → 异步等待脉冲宽度（默认 2s，不阻塞模块读锁）→ 自动写 `0` 归零并更新为 `CONFIRMED` 广播；后端进程启动时扫描 Redis 未归零记录自动补发 `0` 做崩溃兜底。
+  - **前端 UI 交互层**：仅根据 `pulse` 渲染控件形态——电平渲染为保持态开关/分段按钮，脉冲渲染为瞬态触发按钮（点击确认后进入「执行中」禁用态，收到 `CONFIRMED` 恢复）。
+- **异常与超时**：若超过设定超时（默认 8 秒）或写入异常，标记 `TIMEOUT` / `FAILED` 并通过 WebSocket 广播错误详情。
 
 ### 3.5 历史查询与聚合增强
 - `POST /api/v2/sites/{site_id}/analytics/query`：
