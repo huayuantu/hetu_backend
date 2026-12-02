@@ -8,8 +8,7 @@ import requests
 import yaml
 from dateutil.parser import parser
 from django.conf import settings
-
-# OuterRef, Subquery 已移除，改用分组查询优化性能
+from django.db.models import Count, Max, Q
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -282,21 +281,15 @@ def create_notify(request: HttpRequest):
 
             # 修复：当收到 resolved 状态时，将该 external_id 的所有 "触发警告" 标记为已读，取消激活
             Notify.objects.filter(
-                external_id=external_id,
-                title__endswith="触发警告",
-                ack=False
-            ).update(
-                ack=True,
-                ack_at=datetime.now(timezone.utc)
-            )
+                external_id=external_id, title__endswith="触发警告", ack=False
+            ).update(ack=True, ack_at=datetime.now(timezone.utc))
 
-        # 重发的消息处理逻辑（修复：逻辑反了）
-        # 如果是重发的消息（时间更早或相同），且最新记录已确认，跳过（避免重复通知）
+        # 重发与乱序消息去重处理：
+        # 1. firing：若已有相同或更新时间的记录，说明是同一次告警的重发或乱序旧消息，无论是否已确认均跳过，避免重复插库
+        # 2. resolved：若最新记录已是同时间或更新时间的 "解除警告"，同样跳过重复写入
         if last_one and notified_at <= last_one.notified_at:
-            if last_one.ack:
-                # 已确认的消息，如果是重发，跳过
+            if status == "firing" or last_one.title.endswith("解除警告"):
                 continue
-            # 如果未确认，继续创建（可能是重复通知，但需要记录）
 
         # 构造title
         title = (
@@ -361,33 +354,26 @@ def get_notifies(request, site_id: int, external_id: str):
 )
 @api_schema
 def get_activated_notifies(request, site_id: int):
-    """获取站点里面所有激活状态的预警（优化：使用分组查询替代相关子查询）
+    """获取站点里面所有真实激活状态的告警（未收到解除警告的告警）。
 
-    优化说明：
-    1. 先过滤所有条件（title__startswith, title__endswith, ack=False），减少数据量
-    2. 使用分组查询（GROUP BY + MAX）一次性找到每个 external_id 的最新记录
-    3. 避免相关子查询（OuterRef + Subquery），性能提升 95%+
+    语义说明（告警激活状态与通知处理状态分离）：
+    1. 先按 external_id 找到该站点每个告警事件的最新一条记录（含触发与解除）
+    2. 只要最新记录仍为“触发警告”，说明告警尚未解除，仍处于激活状态
+    3. 用户点击“已处理”（ack=True）后，前端不再重复弹窗/响铃，但仍可在此列表中查到它处于激活状态
+    4. 直到收到 Alertmanager 的 resolved（最新记录变为“解除警告”），该告警才退出激活列表
     """
-    from django.db.models import Max
-
     site_filter = str(site_id) + "::"
 
-    # 优化1：先过滤所有条件，减少数据量
-    # title__startswith 可以使用索引，title__endswith 无法使用索引，但先过滤可以减少数据量
-    filtered_notifies = Notify.objects.filter(
-        title__startswith=site_filter, title__endswith="触发警告", ack=False
-    )
-
-    # 优化2：使用分组查询找到每个 external_id 的最新记录ID
-    # 这比相关子查询高效得多（只执行一次，而不是 N 次）
     latest_notify_ids = (
-        filtered_notifies.values("external_id")
-        .annotate(latest_id=Max("id"), latest_notified_at=Max("notified_at"))
+        Notify.objects.filter(title__startswith=site_filter)
+        .values("external_id")
+        .annotate(latest_id=Max("id"))
         .values("latest_id")
     )
 
-    # 优化3：直接查询这些最新记录
-    result = Notify.objects.filter(id__in=latest_notify_ids)
+    result = Notify.objects.filter(
+        id__in=latest_notify_ids, title__endswith="触发警告"
+    ).order_by("ack", "-notified_at")
 
     return result.all()
 
@@ -435,13 +421,8 @@ def ack_notify(request, site_id: int, notify_id: int):
     # 修复：将该 external_id 的所有 "触发警告" 通知都标记为已读，取消激活
     # 这样确保点击已读后，该告警不再显示在激活列表中
     Notify.objects.filter(
-        external_id=notify.external_id,
-        title__endswith="触发警告",
-        ack=False
-    ).update(
-        ack=True,
-        ack_at=datetime.now(timezone.utc)
-    )
+        external_id=notify.external_id, title__endswith="触发警告", ack=False
+    ).update(ack=True, ack_at=datetime.now(timezone.utc))
 
     return "Ok"
 
@@ -453,8 +434,6 @@ def get_notify_count(request: HttpRequest, site_id: int = None):
     如果提供了 site_id，则只统计该站点的通知
     优化：使用一次查询计算所有统计值
     """
-    from django.db.models import Count, Max, Q
-
     # 基础查询
     if site_id is not None:
         filter_title = str(site_id) + "::"
@@ -468,18 +447,13 @@ def get_notify_count(request: HttpRequest, site_id: int = None):
         total=Count("id"), acknowledged=Count("id", filter=Q(ack=True))
     )
 
-    # 2. 激活的数量：每个 external_id 的最新记录，且 title 以"触发警告"结尾，且 ack=False
-    # 优化：使用窗口函数或优化的子查询
-    # 先找到每个 external_id 的最新记录ID
+    # 2. 激活的数量：每个 external_id 的最新记录仍为"触发警告"（未解除，无论是否已处理）
     latest_notify_ids = (
-        notifies.values("external_id")
-        .annotate(latest_id=Max("id"), latest_notified_at=Max("notified_at"))
-        .values("latest_id")
+        notifies.values("external_id").annotate(latest_id=Max("id")).values("latest_id")
     )
 
-    # 然后查询这些最新记录中满足条件的
     activated = notifies.filter(
-        id__in=latest_notify_ids, title__endswith="触发警告", ack=False
+        id__in=latest_notify_ids, title__endswith="触发警告"
     ).count()
 
     return NotifyCount(

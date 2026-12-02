@@ -6,8 +6,8 @@ route:
   receiver: alert_api
   group_by: ['module_number', 'variable_name', 'alertname']
   group_wait: 5s
-  group_interval: 1m
-  repeat_interval: 55s
+  group_interval: 30s
+  repeat_interval: 4h
 
 receivers:
   - name: alert_api
