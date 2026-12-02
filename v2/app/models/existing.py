@@ -1,7 +1,14 @@
-from sqlalchemy import Boolean, ForeignKey, Integer, String
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
 
 
 class SysUser(Base):
@@ -21,7 +28,10 @@ class ScadaSite(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    contact: Mapped[str] = mapped_column(String(255), default="")
+    mobile: Mapped[str] = mapped_column(String(255), default="")
     status: Mapped[int] = mapped_column(Integer, default=1)
+    remark: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
 class ScadaModule(Base):
@@ -45,4 +55,76 @@ class ScadaVariable(Base):
     rw: Mapped[bool] = mapped_column(Boolean, default=False)
     pulse: Mapped[bool] = mapped_column(Boolean, default=False)
     local: Mapped[bool] = mapped_column(Boolean, default=False)
+    details: Mapped[str] = mapped_column(String(255), default="")
     module_id: Mapped[int] = mapped_column(ForeignKey("scada_module.id"), nullable=False)
+
+
+class ScadaGraph(Base):
+    __tablename__ = "scada_graph"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    status: Mapped[int] = mapped_column(Integer, default=1)
+    data: Mapped[str] = mapped_column(Text, default="{}")
+    remark: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    order: Mapped[int] = mapped_column(Integer, default=1)
+    site_id: Mapped[int] = mapped_column(ForeignKey("scada_site.id"), nullable=False)
+
+
+class ScadaRule(Base):
+    __tablename__ = "scada_rule"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    variable_id: Mapped[int] = mapped_column(ForeignKey("scada_variable.id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    alert_type: Mapped[str] = mapped_column(String(255), default="gt")
+    alert_level: Mapped[str] = mapped_column(String(255), default="warning")
+    threshold: Mapped[float] = mapped_column(Float, default=0.0)
+    state: Mapped[int] = mapped_column(Integer, default=1)
+    weight: Mapped[float] = mapped_column(Float, default=1.0)
+    duration: Mapped[str] = mapped_column(String(20), default="0s")
+
+
+class ScadaNotify(Base):
+    __tablename__ = "scada_notify"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    external_id: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    level: Mapped[str] = mapped_column(String(255), default="warning")
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    content: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(255), default="")
+    notified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    ack: Mapped[bool] = mapped_column(Boolean, default=False)
+    ack_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    meta: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+
+
+class ScadaSiteVideoSource(Base):
+    __tablename__ = "scada_sitevideosource"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    device_type: Mapped[str] = mapped_column(String(255), default="")
+    channel: Mapped[str] = mapped_column(String(255), default="1")
+    status: Mapped[int] = mapped_column(Integer, default=1)
+    site_id: Mapped[int] = mapped_column(ForeignKey("scada_site.id"), nullable=False)
+    source_type: Mapped[str] = mapped_column(String(100), default="YS")
+
+
+class ScadaDashboardCard(Base):
+    __tablename__ = "scada_dashboardcard"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    site_id: Mapped[int] = mapped_column(ForeignKey("scada_site.id"), nullable=False)
+    variable_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    variable_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), default="")
+    card_type: Mapped[str] = mapped_column(String(20), default="number")
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    layout: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

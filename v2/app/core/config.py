@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     app_version: str = "2.0.0"
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5433/hetu"
     redis_url: str = "redis://localhost:6380/0"
+    prometheus_url: str = "http://localhost:9090"
 
     jwt_secret: str = "hetu-scada-v2-dev-jwt-secret-change-in-production-32bytes"
     jwt_algorithm: str = "HS256"
