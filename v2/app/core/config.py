@@ -24,5 +24,14 @@ class Settings(BaseSettings):
     grm_stale_threshold_seconds: int = 15
     grm_batch_size: int = 200
 
+    @property
+    def async_database_url(self) -> str:
+        url = self.database_url
+        if url.startswith("postgres://"):
+            return url.replace("postgres://", "postgresql+asyncpg://", 1)
+        if url.startswith("postgresql://"):
+            return url.replace("postgresql://", "postgresql+asyncpg://", 1)
+        return url
+
 
 settings = Settings()
