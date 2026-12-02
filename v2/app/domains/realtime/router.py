@@ -3,12 +3,57 @@ from typing import Annotated, Any
 
 import jwt
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, status
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import get_db
 from app.core.redis import get_redis
 from app.core.security import decode_access_token
+from app.domains.auth.deps import get_current_user
+from app.domains.realtime.commands import CommandService
 from app.domains.realtime.hub import read_snapshot, realtime_hub
+from app.models.existing import SysUser
 
 router = APIRouter(tags=["realtime"])
+
+
+class CommandIn(BaseModel):
+    variable_id: int
+    target_value: float = 1.0
+
+
+class CommandOut(BaseModel):
+    command_id: str
+    site_id: int
+    variable_id: int
+    status: str
+    actual_value: float | None = None
+    error_msg: str | None = None
+
+
+@router.post("/api/v2/sites/{site_id}/commands", response_model=CommandOut)
+async def execute_site_command(
+    site_id: int,
+    payload: CommandIn,
+    user: Annotated[SysUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> CommandOut:
+    service = CommandService(db=db, redis=redis)
+    audit = await service.execute_command(
+        site_id=site_id,
+        variable_id=payload.variable_id,
+        target_value=payload.target_value,
+        operator_id=user.id,
+    )
+    return CommandOut(
+        command_id=audit.command_id,
+        site_id=audit.site_id,
+        variable_id=audit.variable_id,
+        status=audit.status,
+        actual_value=audit.actual_value,
+        error_msg=audit.error_msg,
+    )
 
 
 @router.websocket("/api/v2/ws/realtime")

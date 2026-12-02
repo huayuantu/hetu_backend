@@ -31,9 +31,7 @@ async def get_current_user(
             detail="Invalid or expired access token",
         ) from exc
 
-    result = await db.execute(
-        select(SysUser).where(SysUser.id == user_id, SysUser.status == 1)
-    )
+    result = await db.execute(select(SysUser).where(SysUser.id == user_id, SysUser.status == 1))
     user = result.scalar_one_or_none()
     if user is None:
         raise HTTPException(
