@@ -114,7 +114,9 @@ class RealtimeRuleEvaluator:
                 if (now_ts - first_seen) >= duration_sec and rule.id not in self._firing:
                     self._firing[rule.id] = rule
                     op_sym = format_op_symbol(rule.alert_type)
-                    desc = f"当前值 {val:.2f} {op_sym} 阈值 {rule.threshold}（持续 {rule.duration}）"
+                    desc = (
+                        f"当前值 {val:.2f} {op_sym} 阈值 {rule.threshold}（持续 {rule.duration}）"
+                    )
                     if rule.description:
                         desc = f"{desc} · {rule.description}"
                     transitions.append(

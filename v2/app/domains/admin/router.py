@@ -552,7 +552,9 @@ async def delete_site_variable(
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(status_code=409, detail="该点位已被报警规则引用，请先删除对应规则") from exc
+        raise HTTPException(
+            status_code=409, detail="该点位已被报警规则引用，请先删除对应规则"
+        ) from exc
     return {"ok": True}
 
 
@@ -693,7 +695,9 @@ async def list_users(
     return result
 
 
-@router.post("/api/v2/admin/users", response_model=UserAdminOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/api/v2/admin/users", response_model=UserAdminOut, status_code=status.HTTP_201_CREATED
+)
 async def create_user(
     payload: UserCreateIn,
     _user: Annotated[SysUser, Depends(require_admin)],

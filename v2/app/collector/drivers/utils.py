@@ -63,9 +63,7 @@ def render_command_template(
     if not raw:
         return val_str
     return (
-        raw.replace("{{value}}", val_str)
-        .replace("{{name}}", name)
-        .replace("{{ts}}", str(now_ts))
+        raw.replace("{{value}}", val_str).replace("{{name}}", name).replace("{{ts}}", str(now_ts))
     )
 
 

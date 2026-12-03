@@ -132,7 +132,7 @@ async def list_sites(
             .group_by(ScadaModule.site_id)
         )
     ).all()
-    counts_by_site = {int(row[0]): int(row[1]) for row in count_rows if row[0] is not None}
+    counts_by_site = {site_id: count for site_id, count in count_rows if site_id is not None}
 
     return [
         SiteSummaryOut(
@@ -237,7 +237,9 @@ async def get_site_graph(
     )
 
 
-@router.post("/{site_id}/graphs", response_model=GraphDetailOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{site_id}/graphs", response_model=GraphDetailOut, status_code=status.HTTP_201_CREATED
+)
 async def create_site_graph(
     site_id: int,
     payload: GraphCreateIn,
@@ -399,7 +401,9 @@ async def get_site_video_detail(
         else:
             err_msg = f"不支持的视频源类型: {video.source_type}"
     except Exception as exc:
-        logger.warning("Failed to fetch video stream %s/%s: %s", video.device_id, video.channel, exc)
+        logger.warning(
+            "Failed to fetch video stream %s/%s: %s", video.device_id, video.channel, exc
+        )
         err_msg = str(exc)
 
     return VideoSourceDetailOut(

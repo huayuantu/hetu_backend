@@ -266,6 +266,7 @@ class SingleProcessCollector:
         try:
             # 事件推送型驱动（如 MQTT）：长连接监听推送
             if driver.meta.mode == "push":
+
                 async def _on_push_points(points: list[TelemetryPoint]) -> None:
                     nonlocal last_history_push
                     await publish_points(self._redis, site_id=target.site_id, points=points)
@@ -279,7 +280,8 @@ class SingleProcessCollector:
                         now_mono = time.monotonic()
                         if (
                             last_history_push == 0.0
-                            or (now_mono - last_history_push) >= source.history_push_interval_seconds
+                            or (now_mono - last_history_push)
+                            >= source.history_push_interval_seconds
                         ):
                             last_history_push = now_mono
                             await _push_module_metrics(target.module_number, updates)

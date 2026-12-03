@@ -107,7 +107,7 @@ async def reset_user_password(
                 targets.add(user.mobile.lower())
             if user.email:
                 targets.add(user.email.lower())
-            keys_to_del: list[str] = []
+            keys_to_del: list[bytes | str] = []
             for t in targets:
                 keys_to_del.extend(await redis.keys(f"auth:fail:{t}:*"))
                 keys_to_del.extend(await redis.keys(f"auth:lock:{t}:*"))
@@ -135,9 +135,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--revoke-sessions", action="store_true", help="同时吊销该用户所有现有 Refresh Token 会话"
     )
-    parser.add_argument(
-        "--allow-weak", action="store_true", help="允许短密码（仅限本地开发调试）"
-    )
+    parser.add_argument("--allow-weak", action="store_true", help="允许短密码（仅限本地开发调试）")
     return parser.parse_args()
 
 

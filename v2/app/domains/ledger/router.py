@@ -369,7 +369,8 @@ async def batch_upsert_ledger(
                             shift=cell.shift,
                             old_value=old_str,
                             new_value="",
-                            reason=payload.reason.strip() or ("历史解锁清空" if is_history else "清空数据"),
+                            reason=payload.reason.strip()
+                            or ("历史解锁清空" if is_history else "清空数据"),
                             operator_id=user.id,
                         )
                     )
@@ -419,7 +420,8 @@ async def batch_upsert_ledger(
                         shift=cell.shift,
                         old_value=old_str,
                         new_value=new_str,
-                        reason=payload.reason.strip() or ("历史解锁修正" if is_history else "台账修改"),
+                        reason=payload.reason.strip()
+                        or ("历史解锁修正" if is_history else "台账修改"),
                         operator_id=user.id,
                     )
                 )
@@ -565,15 +567,91 @@ async def init_default_ledger_columns(
 
     module = await _ensure_site_manual_module(db, site_id)
     presets: list[dict[str, Any]] = [
-        {"name": "LEDGER_ELEC_METER", "label": "电表读数", "group": "能耗计量", "unit": "kWh", "entry_mode": "meter", "agg": "sum", "unit_price": 0.85, "order": 10},
-        {"name": "LEDGER_WATER_METER", "label": "水表读数", "group": "能耗计量", "unit": "m³", "entry_mode": "meter", "agg": "sum", "unit_price": 3.2, "order": 20},
-        {"name": "LEDGER_PAC", "label": "PAC 聚合氯化铝", "group": "药剂耗用", "unit": "kg", "entry_mode": "direct", "agg": "sum", "order": 30},
-        {"name": "LEDGER_PAM", "label": "PAM 絮凝剂", "group": "药剂耗用", "unit": "kg", "entry_mode": "direct", "agg": "sum", "order": 40},
-        {"name": "LEDGER_CARBON", "label": "碳源 / 葡萄糖", "group": "药剂耗用", "unit": "kg", "entry_mode": "direct", "agg": "sum", "order": 50},
-        {"name": "LEDGER_COD_IN", "label": "进水 COD", "group": "化验监测", "unit": "mg/L", "entry_mode": "direct", "agg": "avg", "order": 60},
-        {"name": "LEDGER_COD_OUT", "label": "出水 COD", "group": "化验监测", "unit": "mg/L", "entry_mode": "direct", "agg": "avg", "limit_max": 50.0, "order": 70},
-        {"name": "LEDGER_NH3N", "label": "出水氨氮", "group": "化验监测", "unit": "mg/L", "entry_mode": "direct", "agg": "avg", "limit_max": 8.0, "order": 80},
-        {"name": "LEDGER_REMARK", "label": "运行备注", "group": "交接备注", "unit": "", "entry_mode": "text", "agg": "none", "order": 90},
+        {
+            "name": "LEDGER_ELEC_METER",
+            "label": "电表读数",
+            "group": "能耗计量",
+            "unit": "kWh",
+            "entry_mode": "meter",
+            "agg": "sum",
+            "unit_price": 0.85,
+            "order": 10,
+        },
+        {
+            "name": "LEDGER_WATER_METER",
+            "label": "水表读数",
+            "group": "能耗计量",
+            "unit": "m³",
+            "entry_mode": "meter",
+            "agg": "sum",
+            "unit_price": 3.2,
+            "order": 20,
+        },
+        {
+            "name": "LEDGER_PAC",
+            "label": "PAC 聚合氯化铝",
+            "group": "药剂耗用",
+            "unit": "kg",
+            "entry_mode": "direct",
+            "agg": "sum",
+            "order": 30,
+        },
+        {
+            "name": "LEDGER_PAM",
+            "label": "PAM 絮凝剂",
+            "group": "药剂耗用",
+            "unit": "kg",
+            "entry_mode": "direct",
+            "agg": "sum",
+            "order": 40,
+        },
+        {
+            "name": "LEDGER_CARBON",
+            "label": "碳源 / 葡萄糖",
+            "group": "药剂耗用",
+            "unit": "kg",
+            "entry_mode": "direct",
+            "agg": "sum",
+            "order": 50,
+        },
+        {
+            "name": "LEDGER_COD_IN",
+            "label": "进水 COD",
+            "group": "化验监测",
+            "unit": "mg/L",
+            "entry_mode": "direct",
+            "agg": "avg",
+            "order": 60,
+        },
+        {
+            "name": "LEDGER_COD_OUT",
+            "label": "出水 COD",
+            "group": "化验监测",
+            "unit": "mg/L",
+            "entry_mode": "direct",
+            "agg": "avg",
+            "limit_max": 50.0,
+            "order": 70,
+        },
+        {
+            "name": "LEDGER_NH3N",
+            "label": "出水氨氮",
+            "group": "化验监测",
+            "unit": "mg/L",
+            "entry_mode": "direct",
+            "agg": "avg",
+            "limit_max": 8.0,
+            "order": 80,
+        },
+        {
+            "name": "LEDGER_REMARK",
+            "label": "运行备注",
+            "group": "交接备注",
+            "unit": "",
+            "entry_mode": "text",
+            "agg": "none",
+            "order": 90,
+        },
     ]
     created: list[ScadaVariable] = []
     for item in presets:

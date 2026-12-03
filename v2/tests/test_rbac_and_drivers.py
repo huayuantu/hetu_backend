@@ -18,9 +18,7 @@ def test_driver_registry_exposes_all_implemented_protocols() -> None:
     assert "grm" in protos and protos["grm"].implemented is True
     assert "mqtt" in protos and protos["mqtt"].implemented is True and protos["mqtt"].mode == "push"
     assert (
-        "http" in protos
-        and protos["http"].implemented is True
-        and protos["http"].mode == "polling"
+        "http" in protos and protos["http"].implemented is True and protos["http"].mode == "polling"
     )
     assert driver_registry.infer_protocol("mqtt://broker:1883") == "mqtt"
     assert driver_registry.infer_protocol("http://www.yunplc.com:7080") == "grm"

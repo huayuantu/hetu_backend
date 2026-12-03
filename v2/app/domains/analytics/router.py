@@ -1,6 +1,8 @@
+import re
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Protocol
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -10,11 +12,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.domains.auth.deps import get_current_user, require_admin
+from app.domains.auth.deps import get_current_user
 from app.models.existing import ScadaModule, ScadaVariable, SysUser
 from app.models.v2_tables import ScadaManualEntry, ScadaQueryPreset
 
 router = APIRouter(prefix="/api/v2/sites/{site_id}/analytics", tags=["analytics"])
+
+try:
+    LOCAL_TZ = ZoneInfo("Asia/Shanghai")
+except ZoneInfoNotFoundError:
+    LOCAL_TZ = timezone(timedelta(hours=8))
+
+_RE2_META_RE = re.compile(r"([.^$*+?()\[\]{}|\\])")
+
+
+def _escape_promql_regex(value: str) -> str:
+    """将变量名转义为安全的 PromQL 双引号内 RE2 字面量正则。"""
+    re2_escaped = _RE2_META_RE.sub(r"\\\1", value)
+    return re2_escaped.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _var_unit(var: ScadaVariable) -> str:
+    meta = var.meta if isinstance(var.meta, dict) else {}
+    return str(meta.get("unit") or "").strip()
 
 
 class PromClientProtocol(Protocol):
@@ -76,6 +96,8 @@ class SeriesSummaryOut(BaseModel):
 class AnalyticsSeriesOut(BaseModel):
     variable_id: int
     variable_name: str
+    unit: str = ""
+    is_manual: bool = False
     points: list[SeriesPointOut]
     summary: SeriesSummaryOut
 
@@ -133,7 +155,7 @@ async def query_analytics_range(
 
     series_out: list[AnalyticsSeriesOut] = []
     for mod_num, mod_vars in by_module.items():
-        names_regex = "|".join(v.name for v in mod_vars)
+        names_regex = "|".join(_escape_promql_regex(v.name) for v in mod_vars)
         promql = f'grm_{mod_num}_gauge{{name=~"{names_regex}"}}'
         raw_results = await prom.query_range(
             promql, payload.start_time, payload.end_time, payload.step
@@ -165,15 +187,17 @@ async def query_analytics_range(
                 AnalyticsSeriesOut(
                     variable_id=v.id,
                     variable_name=v.name,
+                    unit=_var_unit(v),
+                    is_manual=False,
                     points=pts,
                     summary=summary,
                 )
             )
 
-    # 手抄运行台账点位：直接从 PostgreSQL scada_manual_entry 查询，返回统一时序结构
+    # 手抄运行台账点位：按东八区日期与班次时间从 PostgreSQL scada_manual_entry 查询
     if manual_vars:
-        start_d = datetime.fromtimestamp(payload.start_time, tz=UTC).date()
-        end_d = datetime.fromtimestamp(payload.end_time, tz=UTC).date()
+        start_d = datetime.fromtimestamp(payload.start_time, tz=LOCAL_TZ).date()
+        end_d = datetime.fromtimestamp(payload.end_time, tz=LOCAL_TZ).date()
         manual_ids = [v.id for v in manual_vars]
         entry_rows = list(
             (
@@ -200,13 +224,15 @@ async def query_analytics_range(
             hr = shift_hour.get(e.shift, 12)
             ts = int(
                 datetime(
-                    e.entry_date.year, e.entry_date.month, e.entry_date.day, hr, 0, tzinfo=UTC
+                    e.entry_date.year, e.entry_date.month, e.entry_date.day, hr, 0, tzinfo=LOCAL_TZ
                 ).timestamp()
             )
+            if not payload.start_time <= ts <= payload.end_time:
+                continue
             by_var_pts[e.variable_id].append(SeriesPointOut(timestamp=ts, value=float(e.value)))
 
         for v in manual_vars:
-            pts = by_var_pts.get(v.id, [])
+            pts = sorted(by_var_pts.get(v.id, []), key=lambda point: point.timestamp)
             if pts:
                 vals = [p.value for p in pts]
                 summary = SeriesSummaryOut(
@@ -222,6 +248,8 @@ async def query_analytics_range(
                 AnalyticsSeriesOut(
                     variable_id=v.id,
                     variable_name=v.details or v.name,
+                    unit=_var_unit(v),
+                    is_manual=True,
                     points=pts,
                     summary=summary,
                 )
@@ -265,7 +293,7 @@ async def list_query_presets(
 async def create_query_preset(
     site_id: int,
     payload: QueryPresetIn,
-    user: Annotated[SysUser, Depends(require_admin)],
+    user: Annotated[SysUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> QueryPresetOut:
     record = ScadaQueryPreset(
@@ -294,7 +322,7 @@ async def create_query_preset(
 async def delete_query_preset(
     site_id: int,
     preset_id: int,
-    user: Annotated[SysUser, Depends(require_admin)],
+    user: Annotated[SysUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, bool]:
     record = (

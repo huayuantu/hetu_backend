@@ -2,8 +2,9 @@ import asyncio
 import json
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -24,6 +25,21 @@ class GrmGatewayProtocol(Protocol):
     async def write_single(self, variable_name: str, value: float) -> int: ...
 
 
+@runtime_checkable
+class TagWriter(Protocol):
+    async def write_tag(self, tag: TagConfig, value: float) -> int: ...
+
+
+@runtime_checkable
+class TagReader(Protocol):
+    async def read_tags(self, tags: list[TagConfig]) -> list[GrmReadItem]: ...
+
+
+@runtime_checkable
+class ClosableGateway(Protocol):
+    async def close(self) -> None: ...
+
+
 def _build_tag_config(variable: ScadaVariable) -> TagConfig:
     return TagConfig(
         variable_id=variable.id,
@@ -35,24 +51,23 @@ def _build_tag_config(variable: ScadaVariable) -> TagConfig:
     )
 
 
-async def _gateway_write(gateway: Any, variable: ScadaVariable, value: float) -> int:
-    write_tag_fn = getattr(gateway, "write_tag", None)
-    if callable(write_tag_fn):
-        return int(await write_tag_fn(_build_tag_config(variable), value))
+async def _gateway_write(gateway: GrmGatewayProtocol, variable: ScadaVariable, value: float) -> int:
+    if isinstance(gateway, TagWriter):
+        return int(await gateway.write_tag(_build_tag_config(variable), value))
     return int(await gateway.write_single(variable.name, value))
 
 
-async def _gateway_read_single(gateway: Any, variable: ScadaVariable) -> list[GrmReadItem]:
-    read_tags_fn = getattr(gateway, "read_tags", None)
-    if callable(read_tags_fn):
-        return list(await read_tags_fn([_build_tag_config(variable)]))
+async def _gateway_read_single(
+    gateway: GrmGatewayProtocol, variable: ScadaVariable
+) -> list[GrmReadItem]:
+    if isinstance(gateway, TagReader):
+        return list(await gateway.read_tags([_build_tag_config(variable)]))
     return list(await gateway.read_batch([variable.name]))
 
 
-async def _gateway_close(gateway: Any) -> None:
-    close_fn = getattr(gateway, "close", None)
-    if callable(close_fn):
-        await close_fn()
+async def _gateway_close(gateway: GrmGatewayProtocol) -> None:
+    if isinstance(gateway, ClosableGateway):
+        await gateway.close()
 
 
 def build_grm_gateway(module: ScadaModule, redis: Any) -> GrmGatewayProtocol:
@@ -78,7 +93,7 @@ class CommandService:
         self,
         db: AsyncSession,
         redis: Any,
-        gateway_factory: Any = build_grm_gateway,
+        gateway_factory: Callable[[ScadaModule, Any], GrmGatewayProtocol] = build_grm_gateway,
         pulse_seconds: float = 2.0,
     ) -> None:
         self._db = db

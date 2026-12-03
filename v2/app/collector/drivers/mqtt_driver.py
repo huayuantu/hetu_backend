@@ -48,7 +48,9 @@ def _encode_utf8(text: str) -> bytes:
     return struct.pack("!H", len(raw)) + raw
 
 
-def _build_connect_packet(client_id: str, username: str = "", password: str = "", keepalive: int = 30) -> bytes:
+def _build_connect_packet(
+    client_id: str, username: str = "", password: str = "", keepalive: int = 30
+) -> bytes:
     flags = 0x02  # Clean Session
     payload = bytearray(_encode_utf8(client_id))
     if username:
@@ -120,14 +122,26 @@ class MqttProtocolDriver(BaseProtocolDriver):
         self._latest: dict[str, float] = {}
 
     def _parse_broker(self) -> tuple[str, int, str, str]:
-        raw_url = str(self._source.config.get("broker_url") or self._source.module_url or "").strip()
+        raw_url = str(
+            self._source.config.get("broker_url") or self._source.module_url or ""
+        ).strip()
         if "://" not in raw_url:
             raw_url = f"mqtt://{raw_url}"
         parsed = urlparse(raw_url)
         host = parsed.hostname or "127.0.0.1"
         port = parsed.port or (8883 if parsed.scheme == "mqtts" else 1883)
-        username = str(self._source.config.get("username") or parsed.username or self._source.module_number or "")
-        password = str(self._source.config.get("password") or parsed.password or self._source.module_secret or "")
+        username = str(
+            self._source.config.get("username")
+            or parsed.username
+            or self._source.module_number
+            or ""
+        )
+        password = str(
+            self._source.config.get("password")
+            or parsed.password
+            or self._source.module_secret
+            or ""
+        )
         return host, port, username, password
 
     def _collect_topics(self, tags: list[TagConfig]) -> list[str]:
@@ -192,7 +206,9 @@ class MqttProtocolDriver(BaseProtocolDriver):
             writer: asyncio.StreamWriter | None = None
             ping_task: asyncio.Task[None] | None = None
             try:
-                reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=8.0)
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(host, port), timeout=8.0
+                )
                 client_id = f"hetu-v2-{self._source.module_id}-{uuid.uuid4().hex[:6]}"
                 writer.write(_build_connect_packet(client_id, username, password, keepalive=30))
                 await writer.drain()
@@ -235,7 +251,12 @@ class MqttProtocolDriver(BaseProtocolDriver):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.warning("MQTT driver %s disconnected (%s), retry in %ss", self._source.name, exc, backoff)
+                logger.warning(
+                    "MQTT driver %s disconnected (%s), retry in %ss",
+                    self._source.name,
+                    exc,
+                    backoff,
+                )
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=backoff)
                 except TimeoutError:

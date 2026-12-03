@@ -77,7 +77,9 @@ async def _ivm_access_token(redis: Any) -> str:
     resp.raise_for_status()
     body = resp.json()
     if body.get("error_code"):
-        raise ValueError(f"IVM 获取 Token 失败: {body.get('error_code')} {body.get('error_message')}")
+        raise ValueError(
+            f"IVM 获取 Token 失败: {body.get('error_code')} {body.get('error_message')}"
+        )
     token = str(body["access_token"])
     await redis.set(cache_key, token, ex=60 * 60 * 24 * 6)
     return token
@@ -111,7 +113,9 @@ async def fetch_ivm_stream(redis: Any, device_id: str, channel: str) -> tuple[st
     resp.raise_for_status()
     body = resp.json()
     if body.get("error_code"):
-        raise ValueError(f"IVM 获取流地址失败: {body.get('error_code')} {body.get('error_message')}")
+        raise ValueError(
+            f"IVM 获取流地址失败: {body.get('error_code')} {body.get('error_message')}"
+        )
     if body.get("fail_num", 0) > 0:
         conns = body.get("live_connections") or []
         res = (conns[0].get("result") or {}) if conns and isinstance(conns[0], dict) else {}
@@ -213,7 +217,10 @@ async def probe_ys_devices(redis: Any, device_ids: set[str]) -> dict[str, bool]:
                 )
                 resp.raise_for_status()
                 body = resp.json()
-                online = body.get("code") == "200" and int((body.get("data") or {}).get("status", 0)) == 1
+                online = (
+                    body.get("code") == "200"
+                    and int((body.get("data") or {}).get("status", 0)) == 1
+                )
                 statuses[dev_id] = online
                 await redis.set(f"v2:video:ys:status:{dev_id}", "1" if online else "0", ex=60)
     except Exception as exc:
