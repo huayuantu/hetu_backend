@@ -72,7 +72,27 @@ async def test_ledger_upsert_history_lock_audit_and_analytics() -> None:
         )
         assert res_ok.saved == 1
 
-        # 3. 超过 3 天的历史行未解锁时被 403 拦截
+        # 3. 未来日期直接被 400 硬拦截（即使解锁也不能填未来）
+        with pytest.raises(HTTPException) as future_exc:
+            await batch_upsert_ledger(
+                site_id=10,
+                payload=LedgerBatchUpsertIn(
+                    cells=[
+                        LedgerCellUpsertIn(
+                            variable_id=elec_col.id,
+                            entry_date=today + timedelta(days=1),
+                            shift="daily",
+                            value=13000.0,
+                        )
+                    ],
+                    unlock_history=True,
+                ),
+                user=user,
+                db=db,
+            )
+        assert future_exc.value.status_code == 400
+
+        # 4. 超过 3 天的历史行未解锁时被 403 拦截
         with pytest.raises(HTTPException) as exc_info:
             await batch_upsert_ledger(
                 site_id=10,

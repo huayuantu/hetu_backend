@@ -310,11 +310,17 @@ async def batch_upsert_ledger(
     audited = 0
     latest_numeric: dict[int, tuple[date, float]] = {}
 
+    today = date.today()
     for cell in payload.cells:
         if cell.variable_id not in valid_var_ids:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"台账列 {cell.variable_id} 不属于当前站点",
+            )
+        if cell.entry_date > today:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"不能录入未来日期（{cell.entry_date.isoformat()}）的运行数据",
             )
         is_history = cell.entry_date < cutoff
         if is_history and not payload.unlock_history:
