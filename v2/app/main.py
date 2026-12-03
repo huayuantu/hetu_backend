@@ -8,12 +8,15 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.redis import get_redis_client
+from app.domains.admin.router import router as admin_router
 from app.domains.alerts.router import router as alerts_router
 from app.domains.analytics.router import router as analytics_router
 from app.domains.auth.router import router as auth_router
+from app.domains.ledger.router import router as ledger_router
 from app.domains.realtime.bridge import RedisDeltaBridge
 from app.domains.realtime.router import router as realtime_router
 from app.domains.scada.router import router as scada_router
+from app.domains.scada.uploads_router import router as platform_router
 
 
 @asynccontextmanager
@@ -31,7 +34,10 @@ app.include_router(auth_router)
 app.include_router(scada_router)
 app.include_router(alerts_router)
 app.include_router(analytics_router)
+app.include_router(ledger_router)
 app.include_router(realtime_router)
+app.include_router(platform_router)
+app.include_router(admin_router)
 
 app.add_middleware(
     CORSMiddleware,

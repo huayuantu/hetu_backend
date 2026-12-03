@@ -8,6 +8,7 @@ import httpx
 SID_TTL_SECONDS = 540
 SID_LOCK_TTL_SECONDS = 10
 GRM_SID_EXPIRED_CODE = 8
+GRM_SID_RETRY_CODES = frozenset({8, 9})
 
 
 class GrmError(Exception):
@@ -72,7 +73,7 @@ class AsyncGrmClient:
                 url, headers=self._headers, content=body.encode("utf-8"), timeout=self._timeout
             )
         else:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(timeout=self._timeout, trust_env=False) as client:
                 resp = await client.post(url, headers=self._headers, content=body.encode("utf-8"))
         if resp.status_code != 200:
             raise GrmError(resp.status_code, f"HTTP {resp.status_code}")
@@ -134,7 +135,7 @@ class AsyncGrmClient:
             try:
                 return await self._exdata_once(token, data, op)
             except GrmError as err:
-                if err.code != GRM_SID_EXPIRED_CODE:
+                if err.code not in GRM_SID_RETRY_CODES:
                     raise
                 await self._redis.delete(self._sid_key)
                 refreshed = await self.get_or_refresh_token(force_refresh=True)

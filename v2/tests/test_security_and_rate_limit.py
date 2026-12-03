@@ -4,6 +4,7 @@ import hashlib
 import fakeredis.aioredis
 import pytest
 
+from app.core.config import settings
 from app.core.security import (
     create_access_token,
     decode_access_token,
@@ -38,6 +39,16 @@ def test_django_pbkdf2_verifies_and_returns_argon2_upgrade() -> None:
     assert ok is True
     assert upgraded is not None
     assert upgraded.startswith("$argon2")
+
+
+def test_legacy_sha1_verifies_and_upgrades_to_argon2(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "secret_key", "unit-test-secret-key")
+    legacy_sha1 = hashlib.sha1(b"unit-test-secret-keyMyOldPass").hexdigest()
+    ok, upgraded = verify_and_upgrade_password("MyOldPass", legacy_sha1)
+    assert ok is True
+    assert upgraded is not None
+    assert upgraded.startswith("$argon2")
+    assert len(upgraded) <= 100
 
 
 def test_jwt_and_refresh_token_helpers() -> None:

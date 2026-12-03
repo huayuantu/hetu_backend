@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.redis import get_redis
 from app.core.security import decode_access_token
-from app.domains.auth.deps import get_current_user
+from app.domains.auth.deps import require_admin
 from app.domains.realtime.commands import CommandService
 from app.domains.realtime.hub import read_snapshot, realtime_hub
 from app.models.existing import SysUser
@@ -35,7 +35,7 @@ class CommandOut(BaseModel):
 async def execute_site_command(
     site_id: int,
     payload: CommandIn,
-    user: Annotated[SysUser, Depends(get_current_user)],
+    user: Annotated[SysUser, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
     redis: Annotated[Any, Depends(get_redis)],
 ) -> CommandOut:
@@ -81,9 +81,13 @@ async def realtime_websocket(
             if msg_type == "ping":
                 await websocket.send_json({"type": "pong", "ts": int(time.time())})
             elif msg_type == "subscribe":
-                sub_id = str(msg.get("subId", "default"))
-                site_id = int(msg["siteId"])
-                variable_ids = [int(v) for v in msg.get("variableIds", [])]
+                raw_site_id = msg.get("siteId", msg.get("site_id"))
+                if raw_site_id is None:
+                    continue
+                sub_id = str(msg.get("subId", msg.get("sub_id", "default")))
+                site_id = int(raw_site_id)
+                raw_vars = msg.get("variableIds", msg.get("variable_ids", []))
+                variable_ids = [int(v) for v in raw_vars]
                 realtime_hub.subscribe(websocket, sub_id, site_id, variable_ids)
                 points = await read_snapshot(redis, site_id, variable_ids)
                 await websocket.send_json(

@@ -30,6 +30,13 @@ def _verify_django_pbkdf2(password: str, stored_hash: str) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
+def _verify_legacy_sha1(password: str, stored_hash: str) -> bool:
+    if len(stored_hash) != 40 or not settings.secret_key:
+        return False
+    digest = hashlib.sha1((settings.secret_key + password).encode("utf-8")).hexdigest()
+    return hmac.compare_digest(digest, stored_hash)
+
+
 def verify_and_upgrade_password(password: str, stored_hash: str) -> tuple[bool, str | None]:
     if stored_hash.startswith("$argon2"):
         try:
@@ -44,6 +51,9 @@ def verify_and_upgrade_password(password: str, stored_hash: str) -> tuple[bool, 
         if _verify_django_pbkdf2(password, stored_hash):
             return True, hash_password(password)
         return False, None
+
+    if _verify_legacy_sha1(password, stored_hash):
+        return True, hash_password(password)
 
     return False, None
 

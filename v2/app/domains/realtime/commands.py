@@ -9,7 +9,8 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.collector.grm_client import AsyncGrmClient, GrmReadItem
+from app.collector.drivers import DataSourceConfig, TagConfig, driver_registry
+from app.collector.grm_client import GrmReadItem
 from app.domains.realtime.hub import TelemetryPoint, publish_points, realtime_hub
 from app.models.existing import ScadaModule, ScadaVariable
 from app.models.v2_tables import ScadaCommandAudit
@@ -23,13 +24,51 @@ class GrmGatewayProtocol(Protocol):
     async def write_single(self, variable_name: str, value: float) -> int: ...
 
 
+def _build_tag_config(variable: ScadaVariable) -> TagConfig:
+    return TagConfig(
+        variable_id=variable.id,
+        name=variable.name,
+        address=(variable.address or "").strip() or variable.name,
+        rw=bool(variable.rw),
+        pulse=bool(variable.pulse),
+        meta=dict(variable.meta or {}),
+    )
+
+
+async def _gateway_write(gateway: Any, variable: ScadaVariable, value: float) -> int:
+    write_tag_fn = getattr(gateway, "write_tag", None)
+    if callable(write_tag_fn):
+        return int(await write_tag_fn(_build_tag_config(variable), value))
+    return int(await gateway.write_single(variable.name, value))
+
+
+async def _gateway_read_single(gateway: Any, variable: ScadaVariable) -> list[GrmReadItem]:
+    read_tags_fn = getattr(gateway, "read_tags", None)
+    if callable(read_tags_fn):
+        return list(await read_tags_fn([_build_tag_config(variable)]))
+    return list(await gateway.read_batch([variable.name]))
+
+
+async def _gateway_close(gateway: Any) -> None:
+    close_fn = getattr(gateway, "close", None)
+    if callable(close_fn):
+        await close_fn()
+
+
 def build_grm_gateway(module: ScadaModule, redis: Any) -> GrmGatewayProtocol:
-    return AsyncGrmClient(
+    source = DataSourceConfig(
+        site_id=module.site_id or 0,
+        module_id=module.id,
+        name=module.name,
+        protocol=driver_registry.infer_protocol(module.module_url, module.protocol),
         module_number=module.module_number,
         module_secret=module.module_secret,
         module_url=module.module_url,
-        redis=redis,
+        poll_interval_seconds=int(module.poll_interval_seconds or 5),
+        history_push_interval_seconds=int(module.history_push_interval_seconds or 60),
+        config=dict(module.config or {}),
     )
+    return driver_registry.create(source=source, redis=redis)
 
 
 class CommandService:
@@ -102,11 +141,11 @@ class CommandService:
 
         gateway: GrmGatewayProtocol = self._gateway_factory(module, self._redis)
         try:
-            err = await gateway.write_single(variable.name, target_value)
+            err = await _gateway_write(gateway, variable, target_value)
             if err != 0:
-                raise RuntimeError(f"GRM write returned error code {err}")
+                raise RuntimeError(f"Protocol write returned error code {err}")
 
-            read_items = await gateway.read_batch([variable.name])
+            read_items = await _gateway_read_single(gateway, variable)
             actual = read_items[0].value if read_items else target_value
             now_ts = int(time.time())
             changed = await publish_points(
@@ -136,6 +175,27 @@ class CommandService:
                 },
             )
             return audit
+        except PermissionError as exc:
+            audit.status = "FAILED"
+            audit.error_msg = str(exc)
+            audit.finished_at = datetime.now(UTC)
+            await self._db.commit()
+            await realtime_hub.broadcast_event(
+                site_id,
+                {
+                    "type": "command_status",
+                    "commandId": command_id,
+                    "siteId": site_id,
+                    "variableId": variable.id,
+                    "mode": "level",
+                    "status": "FAILED",
+                    "error": str(exc),
+                },
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=str(exc),
+            ) from exc
         except Exception as exc:
             audit.status = "FAILED"
             audit.error_msg = str(exc)
@@ -155,6 +215,8 @@ class CommandService:
                 },
             )
             return audit
+        finally:
+            await _gateway_close(gateway)
 
     async def _execute_pulse(
         self,
@@ -207,15 +269,15 @@ class CommandService:
 
         gateway: GrmGatewayProtocol = self._gateway_factory(module, self._redis)
         try:
-            err_on = await gateway.write_single(variable.name, 1.0)
+            err_on = await _gateway_write(gateway, variable, 1.0)
             if err_on != 0:
-                raise RuntimeError(f"GRM pulse set(1) failed with code {err_on}")
+                raise RuntimeError(f"Protocol pulse set(1) failed with code {err_on}")
 
             await asyncio.sleep(self._pulse_seconds)
 
-            err_off = await gateway.write_single(variable.name, 0.0)
+            err_off = await _gateway_write(gateway, variable, 0.0)
             if err_off != 0:
-                raise RuntimeError(f"GRM pulse reset(0) failed with code {err_off}")
+                raise RuntimeError(f"Protocol pulse reset(0) failed with code {err_off}")
 
             audit.actual_value = 0.0
             audit.status = "CONFIRMED"
@@ -236,6 +298,27 @@ class CommandService:
                 },
             )
             return audit
+        except PermissionError as exc:
+            audit.status = "FAILED"
+            audit.error_msg = str(exc)
+            audit.finished_at = datetime.now(UTC)
+            await self._db.commit()
+            await realtime_hub.broadcast_event(
+                site_id,
+                {
+                    "type": "command_status",
+                    "commandId": command_id,
+                    "siteId": site_id,
+                    "variableId": variable.id,
+                    "mode": "pulse",
+                    "status": "FAILED",
+                    "error": str(exc),
+                },
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=str(exc),
+            ) from exc
         except Exception as exc:
             audit.status = "FAILED"
             audit.error_msg = str(exc)
@@ -256,6 +339,7 @@ class CommandService:
             )
             return audit
         finally:
+            await _gateway_close(gateway)
             await self._redis.delete(pulse_key)
 
     async def recover_pending_pulses(self) -> list[int]:
@@ -274,8 +358,18 @@ class CommandService:
             if module is None:
                 await self._redis.delete(key)
                 continue
+            var_res = await self._db.execute(
+                select(ScadaVariable).where(ScadaVariable.id == int(info["variable_id"]))
+            )
+            variable = var_res.scalar_one_or_none()
             gateway: GrmGatewayProtocol = self._gateway_factory(module, self._redis)
-            await gateway.write_single(str(info["variable_name"]), 0.0)
+            try:
+                if variable is not None:
+                    await _gateway_write(gateway, variable, 0.0)
+                else:
+                    await gateway.write_single(str(info["variable_name"]), 0.0)
+            finally:
+                await _gateway_close(gateway)
             await self._redis.delete(key)
             recovered_ids.append(int(info["variable_id"]))
         return recovered_ids

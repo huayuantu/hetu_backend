@@ -19,6 +19,7 @@ async def test_login_supports_username_mobile_and_email(
     body = resp.json()
     assert body["token_type"] == "Bearer"
     assert body["user"]["username"] == seed_user.username
+    assert body["has_passkey"] is False
     assert body["access_token"]
     assert body["refresh_token"]
 

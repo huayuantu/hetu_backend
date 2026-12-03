@@ -1,6 +1,18 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy import (
+    JSON,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -62,4 +74,47 @@ class ScadaQueryPreset(Base):
     variable_ids: Mapped[list[int]] = mapped_column(JSON, nullable=False)
     time_range: Mapped[str] = mapped_column(String(32), default="24h")
     step: Mapped[str] = mapped_column(String(16), default="5m")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ScadaManualEntry(Base):
+    """站点运行台账（类 Excel 电子表格单元格存储）"""
+
+    __tablename__ = "scada_manual_entry"
+    __table_args__ = (
+        UniqueConstraint(
+            "site_id", "variable_id", "entry_date", "shift", name="uq_manual_entry_cell"
+        ),
+        Index("ix_manual_entry_site_date", "site_id", "entry_date"),
+        Index("ix_manual_entry_var_date", "variable_id", "entry_date"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    site_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    variable_id: Mapped[int] = mapped_column(
+        ForeignKey("scada_variable.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    entry_date: Mapped[date] = mapped_column(Date, nullable=False)
+    shift: Mapped[str] = mapped_column(String(16), default="daily", nullable=False)
+    value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    text_value: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    operator_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ScadaManualEntryAudit(Base):
+    """运行台账修改留痕（历史解锁修改与纠错审计）"""
+
+    __tablename__ = "scada_manual_entry_audit"
+    __table_args__ = (Index("ix_manual_audit_site_created", "site_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    site_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    variable_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    entry_date: Mapped[date] = mapped_column(Date, nullable=False)
+    shift: Mapped[str] = mapped_column(String(16), default="daily", nullable=False)
+    old_value: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    new_value: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    reason: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    operator_id: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

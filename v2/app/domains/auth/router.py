@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,10 +12,11 @@ from app.core.redis import get_redis
 from app.core.security import (
     create_access_token,
     generate_refresh_token,
+    hash_password,
     hash_refresh_token,
     verify_and_upgrade_password,
 )
-from app.domains.auth.deps import get_current_user
+from app.domains.auth.deps import get_current_user, resolve_user_role
 from app.domains.auth.passkey import PasskeyService
 from app.domains.auth.rate_limit import LoginRateLimiter
 from app.domains.auth.schemas import (
@@ -54,7 +56,8 @@ async def _issue_token_pair(
     user: SysUser,
     device_info: str = "",
 ) -> TokenPairOut:
-    access_token = create_access_token(user_id=user.id, username=user.username, roles=["operator"])
+    role = await resolve_user_role(db, user)
+    access_token = create_access_token(user_id=user.id, username=user.username, roles=[role])
     raw_refresh, refresh_hash = generate_refresh_token()
     expires_at = datetime.now(UTC) + timedelta(days=settings.refresh_token_expire_days)
 
@@ -67,16 +70,26 @@ async def _issue_token_pair(
     db.add(session)
     await db.commit()
 
+    passkey_exists = (
+        await db.execute(
+            select(AuthPasskeyCredential.id)
+            .where(AuthPasskeyCredential.user_id == user.id)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
     return TokenPairOut(
         access_token=access_token,
         refresh_token=raw_refresh,
         expires_in=settings.access_token_expire_minutes * 60,
+        has_passkey=passkey_exists is not None,
         user=UserProfileOut(
             id=user.id,
             username=user.username,
             nickname=user.nickname,
             mobile=user.mobile,
             email=user.email,
+            role=role,
         ),
     )
 
@@ -210,14 +223,46 @@ async def logout(
 
 
 @router.get("/me", response_model=UserProfileOut)
-async def get_me(user: Annotated[SysUser, Depends(get_current_user)]) -> UserProfileOut:
+async def get_me(
+    user: Annotated[SysUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> UserProfileOut:
+    role = await resolve_user_role(db, user)
     return UserProfileOut(
         id=user.id,
         username=user.username,
         nickname=user.nickname,
         mobile=user.mobile,
         email=user.email,
+        role=role,
     )
+
+
+class ChangePasswordIn(BaseModel):
+    old_password: str
+    new_password: str
+
+
+@router.post("/change-password")
+async def change_password(
+    payload: ChangePasswordIn,
+    user: Annotated[SysUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, bool]:
+    ok, _ = verify_and_upgrade_password(payload.old_password, user.password)
+    if not ok:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="原密码不正确",
+        )
+    if len(payload.new_password.strip()) < 4:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="新密码长度至少 4 位",
+        )
+    user.password = hash_password(payload.new_password.strip())
+    await db.commit()
+    return {"ok": True}
 
 
 @router.post("/passkey/register/options", response_model=PasskeyRegisterOptionsOut)

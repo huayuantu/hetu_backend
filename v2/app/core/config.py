@@ -5,9 +5,24 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file="../.env", extra="ignore")
 
     app_version: str = "2.0.0"
+    secret_key: str = ""
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5433/hetu"
     redis_url: str = "redis://localhost:6380/0"
     prometheus_url: str = "http://localhost:9090"
+    pushgateway_url: str = "http://localhost:9091"
+    internal_api_url: str = "http://127.0.0.1:18001"
+    alert_webhook_secret: str = ""
+    oss_endpoint: str = "oss-cn-shanghai.aliyuncs.com"
+    oss_bucket_name: str = "hetu-scada"
+    oss_access_key_id: str = ""
+    oss_access_key_secret: str = ""
+
+    ys_appkey: str = ""
+    ys_appsecret: str = ""
+    ivm_base_url: str = ""
+    ivm_user_id: str = ""
+    ivm_access_key: str = ""
+    ivm_secret_key: str = ""
 
     jwt_secret: str = "hetu-scada-v2-dev-jwt-secret-change-in-production-32bytes"
     jwt_algorithm: str = "HS256"

@@ -15,7 +15,14 @@ from webauthn import (
     verify_registration_response,
 )
 from webauthn.helpers import base64url_to_bytes
-from webauthn.helpers.structs import PublicKeyCredentialDescriptor, UserVerificationRequirement
+from webauthn.helpers.structs import (
+    AuthenticatorAttachment,
+    AuthenticatorSelectionCriteria,
+    AuthenticatorTransport,
+    PublicKeyCredentialDescriptor,
+    ResidentKeyRequirement,
+    UserVerificationRequirement,
+)
 
 from app.core.config import settings
 from app.models.existing import SysUser
@@ -52,6 +59,11 @@ class PasskeyService:
             user_name=user.username,
             user_display_name=user.nickname or user.username,
             exclude_credentials=exclude_credentials,
+            authenticator_selection=AuthenticatorSelectionCriteria(
+                authenticator_attachment=AuthenticatorAttachment.PLATFORM,
+                resident_key=ResidentKeyRequirement.PREFERRED,
+                user_verification=UserVerificationRequirement.PREFERRED,
+            ),
         )
         challenge_id = secrets.token_urlsafe(24)
         payload = {
@@ -126,7 +138,11 @@ class PasskeyService:
             )
             creds = list(result.scalars().all())
             allow_credentials = [
-                PublicKeyCredentialDescriptor(id=cred.credential_id) for cred in creds
+                PublicKeyCredentialDescriptor(
+                    id=cred.credential_id,
+                    transports=[AuthenticatorTransport.INTERNAL],
+                )
+                for cred in creds
             ]
 
         options = generate_authentication_options(

@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -6,7 +7,14 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.domains.auth.deps import get_current_user
+from app.core.redis import get_redis
+from app.domains.auth.deps import get_current_user, require_admin
+from app.domains.scada.video_client import (
+    fetch_ivm_stream,
+    fetch_ys_stream,
+    probe_ivm_channels,
+    probe_ys_devices,
+)
 from app.models.existing import (
     ScadaDashboardCard,
     ScadaGraph,
@@ -17,6 +25,7 @@ from app.models.existing import (
     SysUser,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2/sites", tags=["scada"])
 
 
@@ -41,6 +50,8 @@ class VariableItemOut(BaseModel):
     details: str
     module_id: int
     module_number: str
+    address: str = ""
+    meta: dict[str, Any] = {}
 
 
 class GraphOptionOut(BaseModel):
@@ -56,9 +67,17 @@ class GraphDetailOut(GraphOptionOut):
     data: str
 
 
+class GraphCreateIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    data: str = Field(default='{"version":"5.5.2","objects":[]}', min_length=2)
+    order: int = 0
+    remark: str | None = None
+
+
 class GraphUpdateIn(BaseModel):
     data: str = Field(..., min_length=2)
     name: str | None = None
+    order: int | None = None
     remark: str | None = None
 
 
@@ -70,6 +89,12 @@ class VideoSourceOut(BaseModel):
     channel: str
     status: int
     source_type: str
+
+
+class VideoSourceDetailOut(VideoSourceOut):
+    video_source: str | None = None
+    token: str | None = None
+    error: str | None = None
 
 
 class DashboardCardItem(BaseModel):
@@ -156,6 +181,8 @@ async def list_site_variables(
             details=v.details,
             module_id=v.module_id,
             module_number=str(mod_num),
+            address=v.address or "",
+            meta=dict(v.meta or {}),
         )
         for v, mod_num in rows
     ]
@@ -210,12 +237,42 @@ async def get_site_graph(
     )
 
 
+@router.post("/{site_id}/graphs", response_model=GraphDetailOut, status_code=status.HTTP_201_CREATED)
+async def create_site_graph(
+    site_id: int,
+    payload: GraphCreateIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> GraphDetailOut:
+    await _ensure_site(db, site_id)
+    graph = ScadaGraph(
+        site_id=site_id,
+        name=payload.name,
+        data=payload.data,
+        order=payload.order,
+        status=1,
+        remark=payload.remark,
+    )
+    db.add(graph)
+    await db.commit()
+    await db.refresh(graph)
+    return GraphDetailOut(
+        id=graph.id,
+        site_id=graph.site_id,
+        name=graph.name,
+        order=graph.order,
+        status=graph.status,
+        remark=graph.remark,
+        data=graph.data,
+    )
+
+
 @router.put("/{site_id}/graphs/{graph_id}", response_model=GraphDetailOut)
 async def update_site_graph(
     site_id: int,
     graph_id: int,
     payload: GraphUpdateIn,
-    _user: Annotated[SysUser, Depends(get_current_user)],
+    _user: Annotated[SysUser, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> GraphDetailOut:
     graph = (
@@ -229,6 +286,8 @@ async def update_site_graph(
     graph.data = payload.data
     if payload.name is not None:
         graph.name = payload.name
+    if payload.order is not None:
+        graph.order = payload.order
     if payload.remark is not None:
         graph.remark = payload.remark
     await db.commit()
@@ -244,11 +303,31 @@ async def update_site_graph(
     )
 
 
+@router.delete("/{site_id}/graphs/{graph_id}")
+async def delete_site_graph(
+    site_id: int,
+    graph_id: int,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, bool]:
+    graph = (
+        await db.execute(
+            select(ScadaGraph).where(ScadaGraph.id == graph_id, ScadaGraph.site_id == site_id)
+        )
+    ).scalar_one_or_none()
+    if graph is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Graph not found")
+    await db.delete(graph)
+    await db.commit()
+    return {"ok": True}
+
+
 @router.get("/{site_id}/videos", response_model=list[VideoSourceOut])
 async def list_site_videos(
     site_id: int,
     _user: Annotated[SysUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
 ) -> list[VideoSourceOut]:
     await _ensure_site(db, site_id)
     videos = list(
@@ -262,18 +341,79 @@ async def list_site_videos(
         .scalars()
         .all()
     )
-    return [
-        VideoSourceOut(
-            id=v.id,
-            site_id=v.site_id,
-            device_id=v.device_id,
-            device_type=v.device_type,
-            channel=v.channel,
-            status=v.status,
-            source_type=v.source_type,
+
+    ivm_pairs = [(v.device_id, str(v.channel)) for v in videos if v.source_type == "VIM"]
+    ys_devs = {v.device_id for v in videos if v.source_type != "VIM"}
+    ivm_online = await probe_ivm_channels(redis, ivm_pairs) if ivm_pairs else {}
+    ys_online = await probe_ys_devices(redis, ys_devs) if ys_devs else {}
+
+    result: list[VideoSourceOut] = []
+    for v in videos:
+        if v.source_type == "VIM":
+            live_flag = ivm_online.get((v.device_id, str(v.channel)))
+        else:
+            live_flag = ys_online.get(v.device_id)
+        # 1=在线, 2=离线, 0=未探测/未知
+        resolved_status = 1 if live_flag is True else (2 if live_flag is False else 0)
+        result.append(
+            VideoSourceOut(
+                id=v.id,
+                site_id=v.site_id,
+                device_id=v.device_id,
+                device_type=v.device_type,
+                channel=v.channel,
+                status=resolved_status,
+                source_type=v.source_type,
+            )
         )
-        for v in videos
-    ]
+    return result
+
+
+@router.get("/{site_id}/videos/{video_id}", response_model=VideoSourceDetailOut)
+async def get_site_video_detail(
+    site_id: int,
+    video_id: int,
+    _user: Annotated[SysUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> VideoSourceDetailOut:
+    video = (
+        await db.execute(
+            select(ScadaSiteVideoSource).where(
+                ScadaSiteVideoSource.id == video_id,
+                ScadaSiteVideoSource.site_id == site_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if video is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video source not found")
+
+    video_url: str | None = None
+    token: str | None = None
+    err_msg: str | None = None
+    try:
+        if video.source_type == "YS":
+            video_url, token = await fetch_ys_stream(redis, video.device_id, video.channel)
+        elif video.source_type == "VIM":
+            video_url, token = await fetch_ivm_stream(redis, video.device_id, video.channel)
+        else:
+            err_msg = f"不支持的视频源类型: {video.source_type}"
+    except Exception as exc:
+        logger.warning("Failed to fetch video stream %s/%s: %s", video.device_id, video.channel, exc)
+        err_msg = str(exc)
+
+    return VideoSourceDetailOut(
+        id=video.id,
+        site_id=video.site_id,
+        device_id=video.device_id,
+        device_type=video.device_type,
+        channel=video.channel,
+        status=video.status,
+        source_type=video.source_type,
+        video_source=video_url,
+        token=token,
+        error=err_msg,
+    )
 
 
 @router.get("/{site_id}/dashboard/cards", response_model=list[DashboardCardItem])
@@ -313,7 +453,7 @@ async def list_dashboard_cards(
 async def save_dashboard_cards(
     site_id: int,
     payload: DashboardCardsSaveIn,
-    _user: Annotated[SysUser, Depends(get_current_user)],
+    _user: Annotated[SysUser, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[DashboardCardItem]:
     await _ensure_site(db, site_id)

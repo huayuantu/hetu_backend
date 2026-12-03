@@ -25,6 +25,7 @@ class UserProfileOut(BaseModel):
     nickname: str
     mobile: str | None = None
     email: str | None = None
+    role: str = "readonly"
 
 
 class TokenPairOut(BaseModel):
@@ -32,6 +33,7 @@ class TokenPairOut(BaseModel):
     refresh_token: str
     token_type: str = "Bearer"
     expires_in: int
+    has_passkey: bool = False
     user: UserProfileOut
 
 

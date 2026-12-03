@@ -1,13 +1,14 @@
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
-from app.domains.auth.deps import get_current_user
+from app.domains.auth.deps import get_current_user, require_admin
 from app.domains.realtime.hub import realtime_hub
 from app.models.existing import ScadaModule, ScadaNotify, ScadaRule, ScadaVariable, SysUser
 
@@ -43,6 +44,17 @@ class AlertRuleOut(BaseModel):
     threshold: float
     state: int
     duration: str
+
+
+class AlertRuleUpsertIn(BaseModel):
+    variable_id: int
+    name: str
+    description: str = ""
+    alert_type: str = "gt"
+    alert_level: str = "warning"
+    threshold: float = 0.0
+    state: int = 1
+    duration: str = "1m"
 
 
 class WebhookAlertIn(BaseModel):
@@ -89,17 +101,29 @@ async def list_active_alerts(
     site_id: int,
     _user: Annotated[SysUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(default=100, ge=1, le=500),
 ) -> list[AlertItemOut]:
-    rows = list(
-        (await db.execute(select(ScadaNotify).order_by(ScadaNotify.notified_at.desc())))
-        .scalars()
-        .all()
+    # SQL 下推过滤：按 source 精确匹配或最近活跃窗口筛选，避免历史表膨胀后全表扫描
+    stmt = (
+        select(ScadaNotify)
+        .where(
+            or_(
+                ScadaNotify.source == f"site:{site_id}",
+                ScadaNotify.source == str(site_id),
+                ScadaNotify.ack.is_(False),
+            )
+        )
+        .order_by(ScadaNotify.notified_at.desc())
+        .limit(limit * 4)
     )
-    return [
-        _to_alert_out(n)
-        for n in rows
-        if _notify_belongs_to_site(n, site_id) and _is_active_notify(n)
-    ]
+    rows = list((await db.execute(stmt)).scalars().all())
+    matched: list[AlertItemOut] = []
+    for n in rows:
+        if _notify_belongs_to_site(n, site_id) and _is_active_notify(n):
+            matched.append(_to_alert_out(n))
+            if len(matched) >= limit:
+                break
+    return matched
 
 
 @router.get("/api/v2/sites/{site_id}/alerts/count", response_model=AlertCountOut)
@@ -108,7 +132,19 @@ async def get_alert_count(
     _user: Annotated[SysUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AlertCountOut:
-    rows = list((await db.execute(select(ScadaNotify))).scalars().all())
+    stmt = (
+        select(ScadaNotify)
+        .where(
+            or_(
+                ScadaNotify.source == f"site:{site_id}",
+                ScadaNotify.source == str(site_id),
+                ScadaNotify.ack.is_(False),
+            )
+        )
+        .order_by(ScadaNotify.notified_at.desc())
+        .limit(1000)
+    )
+    rows = list((await db.execute(stmt)).scalars().all())
     active = [n for n in rows if _notify_belongs_to_site(n, site_id) and _is_active_notify(n)]
     unacked = sum(1 for n in active if not n.ack)
     return AlertCountOut(activated=len(active), unacked=unacked)
@@ -118,7 +154,7 @@ async def get_alert_count(
 async def ack_single_alert(
     site_id: int,
     notify_id: int,
-    _user: Annotated[SysUser, Depends(get_current_user)],
+    _user: Annotated[SysUser, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AlertItemOut:
     notify = (
@@ -142,7 +178,7 @@ async def ack_single_alert(
 @router.post("/api/v2/sites/{site_id}/alerts/ack-all")
 async def ack_all_alerts(
     site_id: int,
-    _user: Annotated[SysUser, Depends(get_current_user)],
+    _user: Annotated[SysUser, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, int]:
     rows = list(
@@ -194,12 +230,141 @@ async def list_site_alert_rules(
     ]
 
 
+async def _ensure_site_variable(db: AsyncSession, site_id: int, variable_id: int) -> ScadaVariable:
+    var = (
+        await db.execute(
+            select(ScadaVariable)
+            .join(ScadaModule, ScadaVariable.module_id == ScadaModule.id)
+            .where(ScadaVariable.id == variable_id, ScadaModule.site_id == site_id)
+        )
+    ).scalar_one_or_none()
+    if var is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Variable not found in this site",
+        )
+    return var
+
+
+@router.post(
+    "/api/v2/sites/{site_id}/alerts/rules",
+    response_model=AlertRuleOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_site_alert_rule(
+    site_id: int,
+    payload: AlertRuleUpsertIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AlertRuleOut:
+    var = await _ensure_site_variable(db, site_id, payload.variable_id)
+    rule = ScadaRule(
+        variable_id=var.id,
+        name=payload.name.strip() or f"{var.name}告警",
+        description=payload.description.strip(),
+        alert_type=payload.alert_type,
+        alert_level=payload.alert_level,
+        threshold=payload.threshold,
+        state=1 if payload.state else 0,
+        weight=1.0,
+        duration=payload.duration.strip() or "1m",
+    )
+    db.add(rule)
+    await db.commit()
+    await db.refresh(rule)
+    return AlertRuleOut(
+        id=rule.id,
+        variable_id=rule.variable_id,
+        variable_name=var.name,
+        name=rule.name,
+        description=rule.description,
+        alert_type=rule.alert_type,
+        alert_level=rule.alert_level,
+        threshold=rule.threshold,
+        state=rule.state,
+        duration=rule.duration,
+    )
+
+
+@router.put("/api/v2/sites/{site_id}/alerts/rules/{rule_id}", response_model=AlertRuleOut)
+async def update_site_alert_rule(
+    site_id: int,
+    rule_id: int,
+    payload: AlertRuleUpsertIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AlertRuleOut:
+    existing = (
+        await db.execute(
+            select(ScadaRule)
+            .join(ScadaVariable, ScadaRule.variable_id == ScadaVariable.id)
+            .join(ScadaModule, ScadaVariable.module_id == ScadaModule.id)
+            .where(ScadaRule.id == rule_id, ScadaModule.site_id == site_id)
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert rule not found")
+
+    var = await _ensure_site_variable(db, site_id, payload.variable_id)
+    existing.variable_id = var.id
+    existing.name = payload.name.strip() or existing.name
+    existing.description = payload.description.strip()
+    existing.alert_type = payload.alert_type
+    existing.alert_level = payload.alert_level
+    existing.threshold = payload.threshold
+    existing.state = 1 if payload.state else 0
+    existing.duration = payload.duration.strip() or "1m"
+
+    await db.commit()
+    await db.refresh(existing)
+    return AlertRuleOut(
+        id=existing.id,
+        variable_id=existing.variable_id,
+        variable_name=var.name,
+        name=existing.name,
+        description=existing.description,
+        alert_type=existing.alert_type,
+        alert_level=existing.alert_level,
+        threshold=existing.threshold,
+        state=existing.state,
+        duration=existing.duration,
+    )
+
+
+@router.delete("/api/v2/sites/{site_id}/alerts/rules/{rule_id}")
+async def delete_site_alert_rule(
+    site_id: int,
+    rule_id: int,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, bool]:
+    existing = (
+        await db.execute(
+            select(ScadaRule)
+            .join(ScadaVariable, ScadaRule.variable_id == ScadaVariable.id)
+            .join(ScadaModule, ScadaVariable.module_id == ScadaModule.id)
+            .where(ScadaRule.id == rule_id, ScadaModule.site_id == site_id)
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert rule not found")
+    await db.delete(existing)
+    await db.commit()
+    return {"ok": True}
+
+
 @router.post("/api/v2/alerts/webhook")
 async def receive_alertmanager_webhook(
     payload: WebhookPayloadIn,
     db: Annotated[AsyncSession, Depends(get_db)],
+    x_webhook_secret: Annotated[str | None, Header(alias="X-Webhook-Secret")] = None,
 ) -> dict[str, int]:
-    """Alertmanager Webhook 去重接收：重复 firing 不重复插行，resolved 结单并实时广播"""
+    """Alertmanager / 内部采集器 Webhook 去重接收（配置了 ALERT_WEBHOOK_SECRET 时强制校验密钥）"""
+    if settings.alert_webhook_secret and x_webhook_secret != settings.alert_webhook_secret:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid webhook secret",
+        )
     created = 0
     updated = 0
     now = datetime.now(UTC)

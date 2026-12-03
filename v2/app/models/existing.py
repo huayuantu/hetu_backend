@@ -21,6 +21,8 @@ class SysUser(Base):
     mobile: Mapped[str | None] = mapped_column(String(20), nullable=True)
     email: Mapped[str | None] = mapped_column(String(254), nullable=True)
     status: Mapped[int] = mapped_column(Integer, default=1)
+    dept_id: Mapped[int] = mapped_column(Integer, default=1)
+    create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
 class ScadaSite(Base):
@@ -31,6 +33,9 @@ class ScadaSite(Base):
     contact: Mapped[str] = mapped_column(String(255), default="")
     mobile: Mapped[str] = mapped_column(String(255), default="")
     status: Mapped[int] = mapped_column(Integer, default=1)
+    longitude: Mapped[float] = mapped_column(Float, default=114.305215)
+    latitude: Mapped[float] = mapped_column(Float, default=30.592849)
+    create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     remark: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
@@ -42,6 +47,12 @@ class ScadaModule(Base):
     module_number: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     module_secret: Mapped[str] = mapped_column(String(255), nullable=False)
     module_url: Mapped[str] = mapped_column(String(255), nullable=False)
+    protocol: Mapped[str] = mapped_column(String(32), default="grm")
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    poll_interval_seconds: Mapped[int] = mapped_column(Integer, default=5)
+    history_push_interval_seconds: Mapped[int] = mapped_column(Integer, default=60)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     site_id: Mapped[int | None] = mapped_column(ForeignKey("scada_site.id"), nullable=True)
 
 
@@ -56,6 +67,8 @@ class ScadaVariable(Base):
     pulse: Mapped[bool] = mapped_column(Boolean, default=False)
     local: Mapped[bool] = mapped_column(Boolean, default=False)
     details: Mapped[str] = mapped_column(String(255), default="")
+    address: Mapped[str] = mapped_column(String(255), default="")
+    meta: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     module_id: Mapped[int] = mapped_column(ForeignKey("scada_module.id"), nullable=False)
 
 

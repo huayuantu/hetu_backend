@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Protocol
 
 import httpx
@@ -10,9 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.domains.auth.deps import get_current_user
+from app.domains.auth.deps import get_current_user, require_admin
 from app.models.existing import ScadaModule, ScadaVariable, SysUser
-from app.models.v2_tables import ScadaQueryPreset
+from app.models.v2_tables import ScadaManualEntry, ScadaQueryPreset
 
 router = APIRouter(prefix="/api/v2/sites/{site_id}/analytics", tags=["analytics"])
 
@@ -124,8 +124,12 @@ async def query_analytics_range(
         )
 
     by_module: dict[str, list[ScadaVariable]] = defaultdict(list)
+    manual_vars: list[ScadaVariable] = []
     for var, mod_num in rows:
-        by_module[str(mod_num)].append(var)
+        if var.local:
+            manual_vars.append(var)
+        else:
+            by_module[str(mod_num)].append(var)
 
     series_out: list[AnalyticsSeriesOut] = []
     for mod_num, mod_vars in by_module.items():
@@ -161,6 +165,63 @@ async def query_analytics_range(
                 AnalyticsSeriesOut(
                     variable_id=v.id,
                     variable_name=v.name,
+                    points=pts,
+                    summary=summary,
+                )
+            )
+
+    # 手抄运行台账点位：直接从 PostgreSQL scada_manual_entry 查询，返回统一时序结构
+    if manual_vars:
+        start_d = datetime.fromtimestamp(payload.start_time, tz=UTC).date()
+        end_d = datetime.fromtimestamp(payload.end_time, tz=UTC).date()
+        manual_ids = [v.id for v in manual_vars]
+        entry_rows = list(
+            (
+                await db.execute(
+                    select(ScadaManualEntry)
+                    .where(
+                        ScadaManualEntry.site_id == site_id,
+                        ScadaManualEntry.variable_id.in_(manual_ids),
+                        ScadaManualEntry.entry_date >= start_d,
+                        ScadaManualEntry.entry_date <= end_d,
+                        ScadaManualEntry.value.is_not(None),
+                    )
+                    .order_by(ScadaManualEntry.entry_date.asc(), ScadaManualEntry.id.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        by_var_pts: dict[int, list[SeriesPointOut]] = defaultdict(list)
+        shift_hour = {"day": 8, "daily": 12, "night": 20}
+        for e in entry_rows:
+            if e.value is None:
+                continue
+            hr = shift_hour.get(e.shift, 12)
+            ts = int(
+                datetime(
+                    e.entry_date.year, e.entry_date.month, e.entry_date.day, hr, 0, tzinfo=UTC
+                ).timestamp()
+            )
+            by_var_pts[e.variable_id].append(SeriesPointOut(timestamp=ts, value=float(e.value)))
+
+        for v in manual_vars:
+            pts = by_var_pts.get(v.id, [])
+            if pts:
+                vals = [p.value for p in pts]
+                summary = SeriesSummaryOut(
+                    avg=round(sum(vals) / len(vals), 4),
+                    min=min(vals),
+                    max=max(vals),
+                    latest=vals[-1],
+                    sample_count=len(vals),
+                )
+            else:
+                summary = SeriesSummaryOut()
+            series_out.append(
+                AnalyticsSeriesOut(
+                    variable_id=v.id,
+                    variable_name=v.details or v.name,
                     points=pts,
                     summary=summary,
                 )
@@ -204,7 +265,7 @@ async def list_query_presets(
 async def create_query_preset(
     site_id: int,
     payload: QueryPresetIn,
-    user: Annotated[SysUser, Depends(get_current_user)],
+    user: Annotated[SysUser, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> QueryPresetOut:
     record = ScadaQueryPreset(
@@ -233,7 +294,7 @@ async def create_query_preset(
 async def delete_query_preset(
     site_id: int,
     preset_id: int,
-    user: Annotated[SysUser, Depends(get_current_user)],
+    user: Annotated[SysUser, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, bool]:
     record = (
