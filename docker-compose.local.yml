@@ -1,6 +1,31 @@
 name: hetu
 
 services:
+  api-v2:
+    image: hetu-api-v2:local
+    build: ./v2
+    restart: unless-stopped
+    env_file: .env
+    environment: &v2-environment
+      DATABASE_URL: ${V2_COMPOSE_DATABASE_URL:-postgresql+asyncpg://hetu:hetu@postgres:5432/hetu}
+      REDIS_URL: redis://redis:6379/0
+      PROMETHEUS_URL: http://prometheus:9090
+      INTERNAL_API_URL: http://api-v2:18001
+    ports:
+      - "127.0.0.1:18001:18001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:18001/api/v2/capabilities', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - my_network
+
   redis:
     image: redis:7
     hostname: hetu-redis
@@ -48,7 +73,7 @@ services:
       --web.enable-lifecycle
       --config.file=/etc/prometheus/prometheus.yml
     volumes:
-      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./deploy/prometheus/prometheus.local.yml:/etc/prometheus/prometheus.yml
       - ./deploy/prometheus/include:/etc/prometheus/include
       - prometheus_data:/prometheus
     healthcheck: # 添加健康检查
@@ -56,24 +81,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-    networks:
-      - my_network
-
-  pushgateway:
-    image: prom/pushgateway:v1.6.2
-    ports:
-      - 9091:9091
-    env_file:
-      - .env
-    hostname: hetu-pushgateway
-    command: --persistence.interval=15s --persistence.file=/data/persistence.json
-    healthcheck: # 添加健康检查
-      test: wget --quiet --tries=1 --spider http://localhost:9091/-/healthy || exit 1
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    volumes:
-      - pushgateway_data:/data
     networks:
       - my_network
 
@@ -95,19 +102,16 @@ services:
     networks:
       - my_network
 
-  collector:
-    build:
-      context: .
-      target: collector
-    command: uv run supervisord -n -c /etc/supervisor/supervisord.conf
-    hostname: hetu-collector
-    volumes:
-      - ./deploy/supervisor/supervisord.conf:/etc/supervisor/supervisord.conf
-      - ./deploy/supervisor/include:/etc/supervisor/include
-    env_file:
-      - .env
-    ports:
-      - 9001:9001
+  collector-v2:
+    image: hetu-api-v2:local
+    build: ./v2
+    restart: unless-stopped
+    command: ["/app/.venv/bin/uvicorn", "app.collector.runner:metrics_app", "--host", "0.0.0.0", "--port", "9108", "--no-access-log"]
+    env_file: .env
+    environment: *v2-environment
+    depends_on:
+      api-v2:
+        condition: service_healthy
     networks:
       - my_network
 
@@ -124,6 +128,3 @@ volumes:
   prometheus_data:
     external: true
     name: hetu_backend_prometheus_data
-  pushgateway_data:
-    external: true
-    name: hetu_backend_pushgateway_data

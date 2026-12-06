@@ -1,0 +1,26 @@
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: 'prometheus' # 监控Prometheus自身的指标
+    static_configs:
+      - targets: ['localhost:9090']
+
+  - job_name: 'grm_local'
+    static_configs:
+      - targets: ['collector-v2:9108']
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'grm_(.+)_gauge'
+        target_label: instance
+        replacement: '$1'
+
+alerting:
+  alertmanagers:
+      - static_configs:
+          - targets: ['hetu-alertmanager:9093']
+
+rule_files:
+  - '/etc/prometheus/include/grm_*.rules'

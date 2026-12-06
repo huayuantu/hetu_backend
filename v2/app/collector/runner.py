@@ -4,15 +4,18 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-import httpx
+import uvicorn
 from fastapi import FastAPI, Response
 from sqlalchemy import select
 
 from app.collector.drivers import DataSourceConfig, TagConfig, driver_registry
 from app.collector.grm_client import GrmReadItem
+from app.collector.health import module_configuration_version, record_module_health
 from app.collector.rule_evaluator import (
     RealtimeRuleEvaluator,
     RuleSpec,
@@ -44,6 +47,7 @@ class ModuleTarget:
     poll_interval_seconds: int = 5
     history_push_interval_seconds: int = 60
     tags: tuple[TagConfig, ...] = ()
+    configuration_version: str = ""
 
 
 class MetricsRegistry:
@@ -81,7 +85,6 @@ async def poll_module_once(
     redis: Any,
     metrics: MetricsRegistry,
     now_ts: int | None = None,
-    push_history: bool = True,
 ) -> tuple[bool, int]:
     """执行单模块一轮只读批量采集：成功写热路径 Redis + 冷路径 Metrics；失败标 stale"""
     ts = now_ts if now_ts is not None else int(time.time())
@@ -102,6 +105,9 @@ async def poll_module_once(
             TelemetryPoint(id=vid, v=None, ts=ts, q="stale") for vid, _ in target.variables
         ]
         await publish_points(redis, site_id=target.site_id, points=stale_points)
+        await record_module_health(
+            redis, target.site_id, target.module_id, ts, 0, target.configuration_version
+        )
         return False, 0
 
     points: list[TelemetryPoint] = []
@@ -117,10 +123,16 @@ async def poll_module_once(
             points.append(TelemetryPoint(id=vid, v=None, ts=ts, q="bad"))
 
     changed = await publish_points(redis, site_id=target.site_id, points=points)
+    await record_module_health(
+        redis,
+        target.site_id,
+        target.module_id,
+        ts,
+        len(metric_updates),
+        target.configuration_version,
+    )
     if metric_updates:
         metrics.update_module(target.module_number, metric_updates)
-        if push_history:
-            await _push_module_metrics(target.module_number, metric_updates)
     return True, len(changed)
 
 
@@ -150,23 +162,6 @@ async def _load_site_rules(site_id: int) -> list[RuleSpec]:
             )
             for r, var_name in rows
         ]
-
-
-async def _push_module_metrics(module_number: str, values: dict[str, float]) -> None:
-    if not settings.pushgateway_url or not values:
-        return
-    metric_name = f"grm_{module_number}_gauge"
-    lines = [f"# TYPE {metric_name} gauge"]
-    for var_name, val in sorted(values.items()):
-        escaped = var_name.replace("\\", "\\\\").replace('"', '\\"')
-        lines.append(f'{metric_name}{{name="{escaped}"}} {val}')
-    body = "\n".join(lines) + "\n"
-    url = f"{settings.pushgateway_url.rstrip('/')}/metrics/job/grm_local/instance/{module_number}"
-    try:
-        async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
-            await client.post(url, content=body.encode("utf-8"))
-    except Exception as exc:
-        logger.debug("Pushgateway push skipped for %s: %s", module_number, exc)
 
 
 class SingleProcessCollector:
@@ -241,6 +236,7 @@ class SingleProcessCollector:
                             5, int(mod.history_push_interval_seconds or 60)
                         ),
                         tags=tags,
+                        configuration_version=module_configuration_version(mod.updated_at),
                     )
                 )
             return targets
@@ -260,7 +256,6 @@ class SingleProcessCollector:
             config=cfg_dict,
         )
         driver = driver_registry.create(source=source, redis=self._redis)
-        last_history_push = 0.0
         name_by_id = dict(target.variables)
 
         try:
@@ -268,23 +263,22 @@ class SingleProcessCollector:
             if driver.meta.mode == "push":
 
                 async def _on_push_points(points: list[TelemetryPoint]) -> None:
-                    nonlocal last_history_push
                     await publish_points(self._redis, site_id=target.site_id, points=points)
                     updates = {
                         name_by_id[p.id]: p.v
                         for p in points
                         if p.id in name_by_id and p.v is not None and p.q == "good"
                     }
+                    await record_module_health(
+                        self._redis,
+                        target.site_id,
+                        target.module_id,
+                        int(time.time()),
+                        len(updates),
+                        target.configuration_version,
+                    )
                     if updates:
                         self._metrics.update_module(target.module_number, updates)
-                        now_mono = time.monotonic()
-                        if (
-                            last_history_push == 0.0
-                            or (now_mono - last_history_push)
-                            >= source.history_push_interval_seconds
-                        ):
-                            last_history_push = now_mono
-                            await _push_module_metrics(target.module_number, updates)
                     await self._evaluate_site_rules(target)
 
                 await driver.run_push_loop(list(target.tags), _on_push_points, self._stop_event)
@@ -293,21 +287,13 @@ class SingleProcessCollector:
             # 轮询型驱动（如 GRM / HTTP）
             failures = 0
             while not self._stop_event.is_set():
-                now_mono = time.monotonic()
-                should_push_history = (
-                    last_history_push == 0.0
-                    or (now_mono - last_history_push) >= source.history_push_interval_seconds
-                )
                 ok, _ = await poll_module_once(
                     target,
                     driver,
                     self._redis,
                     self._metrics,
-                    push_history=should_push_history,
                 )
                 if ok:
-                    if should_push_history:
-                        last_history_push = now_mono
                     await self._evaluate_site_rules(target)
                 failures = 0 if ok else failures + 1
                 delay = compute_backoff_seconds(source.poll_interval_seconds, failures)
@@ -345,6 +331,21 @@ class SingleProcessCollector:
         except Exception as exc:
             logger.warning("Rule evaluation failed for site %s: %s", target.site_id, exc)
 
+    async def _supervise_module(self, target: ModuleTarget) -> None:
+        while not self._stop_event.is_set():
+            try:
+                await self._module_loop(target)
+            except Exception:
+                logger.exception("Collector task failed for module %s", target.module_id)
+            else:
+                if self._stop_event.is_set():
+                    return
+                logger.warning("Collector task exited for module %s", target.module_id)
+
+            if not self._stop_event.is_set():
+                # A broken driver or dependency must not cause a tight restart loop.
+                await asyncio.sleep(self._base_interval)
+
     async def _reconcile_once(self) -> None:
         targets = await self.load_targets_from_db()
         desired = {t.module_id: t for t in targets}
@@ -362,7 +363,7 @@ class SingleProcessCollector:
         # 启动新增或已重建的模块协程
         for mid, target in desired.items():
             if mid not in self._tasks:
-                task = asyncio.create_task(self._module_loop(target))
+                task = asyncio.create_task(self._supervise_module(target))
                 self._tasks[mid] = (target, task)
                 logger.info(
                     "Collector hot-started module %s (%s, %d vars)",
@@ -400,7 +401,25 @@ class SingleProcessCollector:
 
 
 metrics_registry = MetricsRegistry()
-metrics_app = FastAPI(title="Hetu SCADA Collector Metrics", version=settings.app_version)
+
+
+@asynccontextmanager
+async def collector_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    collector = SingleProcessCollector(
+        redis=get_redis_client(),
+        metrics=metrics_registry,
+        base_interval_seconds=settings.grm_poll_interval_seconds,
+    )
+    await collector.start()
+    try:
+        yield
+    finally:
+        await collector.stop()
+
+
+metrics_app = FastAPI(
+    title="Hetu SCADA Collector Metrics", version=settings.app_version, lifespan=collector_lifespan
+)
 
 
 @metrics_app.get("/metrics")
@@ -411,22 +430,5 @@ async def get_metrics() -> Response:
     )
 
 
-async def run_collector_forever() -> None:
-    collector = SingleProcessCollector(
-        redis=get_redis_client(),
-        metrics=metrics_registry,
-        base_interval_seconds=settings.grm_poll_interval_seconds,
-    )
-    await collector.start()
-    try:
-        await asyncio.Event().wait()
-    finally:
-        await collector.stop()
-
-
 if __name__ == "__main__":
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    )
-    asyncio.run(run_collector_forever())
+    uvicorn.run(metrics_app, host="127.0.0.1", port=9108)

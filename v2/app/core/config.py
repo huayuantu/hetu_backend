@@ -9,7 +9,6 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5433/hetu"
     redis_url: str = "redis://localhost:6380/0"
     prometheus_url: str = "http://localhost:9090"
-    pushgateway_url: str = "http://localhost:9091"
     internal_api_url: str = "http://127.0.0.1:18001"
     alert_webhook_secret: str = ""
     oss_endpoint: str = "oss-cn-shanghai.aliyuncs.com"

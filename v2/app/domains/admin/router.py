@@ -5,7 +5,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,6 +56,10 @@ class ModuleUpsertIn(BaseModel):
     poll_interval_seconds: int = 5
     history_push_interval_seconds: int = 60
     enabled: bool = True
+
+
+class ModuleEnabledIn(BaseModel):
+    enabled: bool
 
 
 class ModuleOut(BaseModel):
@@ -386,6 +390,33 @@ async def update_site_module(
         has_secret=bool(mod.module_secret),
         variable_count=cnt,
     )
+
+
+@router.patch("/api/v2/sites/{site_id}/modules/{module_id}/enabled", response_model=ModuleEnabledIn)
+async def set_site_module_enabled(
+    site_id: int,
+    module_id: int,
+    payload: ModuleEnabledIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ModuleEnabledIn:
+    module_filter = (ScadaModule.site_id == site_id, ScadaModule.id == module_id)
+    changed_id = (
+        await db.execute(
+            update(ScadaModule)
+            .where(*module_filter, ScadaModule.enabled != payload.enabled)
+            .values(enabled=payload.enabled, updated_at=datetime.now(UTC))
+            .returning(ScadaModule.id)
+        )
+    ).scalar_one_or_none()
+    if changed_id is None:
+        existing_id = (
+            await db.execute(select(ScadaModule.id).where(*module_filter))
+        ).scalar_one_or_none()
+        if existing_id is None:
+            raise HTTPException(status_code=404, detail="Module not found")
+    await db.commit()
+    return payload
 
 
 @router.delete("/api/v2/sites/{site_id}/modules/{module_id}")

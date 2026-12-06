@@ -59,3 +59,9 @@ uv --directory backend/v2 run --no-sync pyright app tests
 
 - **禁止在函数/方法内部 `import` 模块**（所有导入必须置于文件顶部）。
 - 外部依赖（DB、Redis、GRM 网关、Prometheus HTTP 客户端）一律通过 FastAPI `Depends(...)` 或构造参数注入，禁止在路由函数内硬编码全局变量以保证可测性。
+
+### 本地客户端连接的 V2 API
+
+在 backend 根目录执行 `docker compose -f docker-compose.local.yml up -d --build api-v2 collector-v2 prometheus`。Compose 一并启动 PostgreSQL 和 Redis；客户端仍使用 `http://127.0.0.1:18001`。不要同时在宿主机上以 Uvicorn 占用此端口。Prometheus 直接抓取 collector-v2 的 /metrics；手工台账仍直接读写 PostgreSQL。不要同时运行宿主机采集器。
+
+修改 V2 API 代码后重新执行上述命令。用 `docker compose -f docker-compose.local.yml ps api-v2` 查看健康状态，用 `docker compose -f docker-compose.local.yml logs api-v2` 查看服务日志。自定义数据库可通过 `V2_COMPOSE_DATABASE_URL` 指定容器可访问的地址。

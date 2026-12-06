@@ -1,7 +1,13 @@
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.collector.health import module_configuration_version, record_module_health
 from app.core.security import create_access_token
 from app.models.existing import (
     ScadaGraph,
@@ -56,7 +62,12 @@ async def _seed_scada_data(db: AsyncSession) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_scada_endpoints_require_auth(api_client: AsyncClient) -> None:
-    for path in ["/api/v2/sites", "/api/v2/sites/1/variables", "/api/v2/sites/1/graphs"]:
+    for path in [
+        "/api/v2/sites",
+        "/api/v2/sites/1/variables",
+        "/api/v2/sites/1/graphs",
+        "/api/v2/sites/1/collection-health",
+    ]:
         resp = await api_client.get(path)
         assert resp.status_code == 401
 
@@ -136,3 +147,152 @@ async def test_scada_sites_variables_graphs_videos_and_cards(
     assert list_cards.status_code == 200
     assert len(list_cards.json()) == 1
     assert list_cards.json()[0]["title"] == "出水 COD 在线"
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_collection_health_reports_module_status_and_last_success(
+    api_client: AsyncClient,
+    test_db: AsyncSession,
+    fake_redis: Any,
+    seed_user: SysUser,
+) -> None:
+    site = ScadaSite(id=1, name="丰化测试站", status=1)
+    empty_site = ScadaSite(id=2, name="未配置站点", status=1)
+    test_db.add_all([site, empty_site])
+    updated_at = datetime.now(UTC) - timedelta(minutes=5)
+    version = module_configuration_version(updated_at)
+    for module_id, name, protocol, enabled in [
+        (10, "主 PLC", "grm", True),
+        (11, "出水 HTTP", "http", True),
+        (12, "推送仪表", "mqtt", True),
+        (13, "备用模块", "grm", False),
+        (14, "台账模块", "grm", True),
+    ]:
+        test_db.add(
+            ScadaModule(
+                id=module_id,
+                name=name,
+                site_id=1,
+                module_number=f"M{module_id}",
+                module_secret="sec",
+                module_url="http://example.test",
+                protocol=protocol,
+                enabled=enabled,
+                poll_interval_seconds=5,
+                updated_at=updated_at,
+            )
+        )
+        test_db.add(
+            ScadaVariable(
+                id=module_id + 100,
+                module_id=module_id,
+                name="DO",
+                type="FLOAT",
+                local=module_id == 14,
+            )
+        )
+    await test_db.commit()
+
+    now = int(time.time())
+    # A failed read changes the status while retaining the last successful read.
+    await record_module_health(fake_redis, 1, 10, now - 2, 1, version)
+    await record_module_health(fake_redis, 1, 11, now - 4, 1, version)
+    await record_module_health(fake_redis, 1, 11, now - 1, 0, version)
+    await record_module_health(fake_redis, 1, 12, now - 90, 1, version)
+    await record_module_health(fake_redis, 1, 13, now - 1, 1, version)
+
+    token = create_access_token(seed_user.id, seed_user.username, roles=["readonly"])
+    headers = {"Authorization": f"Bearer {token}"}
+    path = "/api/v2/sites/1/collection-health"
+    resp = await api_client.get(path, headers=headers)
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["status"] == "degraded"
+    assert payload["healthy_modules"] == 1
+    assert payload["monitored_modules"] == 3
+    by_id = {m["id"]: m for m in payload["modules"]}
+    assert {mid: m["status"] for mid, m in by_id.items()} == {
+        10: "healthy",
+        11: "failed",
+        12: "waiting",
+        13: "disabled",
+        14: "unconfigured",
+    }
+    assert by_id[11]["last_report_at"] == now - 1
+    assert by_id[11]["last_success_at"] == now - 4
+    assert by_id[12]["last_success_at"] == now - 90
+    assert by_id[14]["point_count"] == 0
+
+    await record_module_health(fake_redis, 1, 10, now - 90, 1, version)
+    stale = (await api_client.get(path, headers=headers)).json()
+    assert stale["status"] == "failed"
+    assert stale["modules"][0]["status"] == "stale"
+    assert stale["modules"][0]["last_success_at"] == now - 90
+
+    empty = await api_client.get("/api/v2/sites/2/collection-health", headers=headers)
+    assert empty.json() == {
+        "status": "unconfigured",
+        "healthy_modules": 0,
+        "monitored_modules": 0,
+        "modules": [],
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_toggle_module_keeps_configuration_and_waits_for_new_report(
+    api_client: AsyncClient,
+    test_db: AsyncSession,
+    fake_redis: Any,
+    seed_user: SysUser,
+) -> None:
+    await _seed_scada_data(test_db)
+    mod = await test_db.get(ScadaModule, 10)
+    assert mod is not None
+    mod.config = {"example_setting": True}
+    original_version = module_configuration_version(mod.updated_at)
+    last_success = int(time.time())
+    await test_db.execute(text("CREATE TABLE sys_role (id INTEGER, code TEXT, status INTEGER)"))
+    await test_db.execute(text("CREATE TABLE sys_user_roles (user_id INTEGER, role_id INTEGER)"))
+    await test_db.commit()
+    await record_module_health(fake_redis, 1, 10, last_success, 2, original_version)
+
+    headers = {
+        "Authorization": f"Bearer {create_access_token(seed_user.id, seed_user.username, [])}"
+    }
+    toggle_path = "/api/v2/sites/1/modules/10/enabled"
+    health_path = "/api/v2/sites/1/collection-health"
+    denied = await api_client.patch(toggle_path, headers=headers, json={"enabled": False})
+    assert denied.status_code == 403
+    seed_user.username = "admin"
+    await test_db.commit()
+
+    absent = await api_client.patch(
+        "/api/v2/sites/2/modules/10/enabled", headers=headers, json={"enabled": False}
+    )
+    assert absent.status_code == 404
+    stopped = await api_client.patch(toggle_path, headers=headers, json={"enabled": False})
+    assert stopped.json() == {"enabled": False}
+    health = (await api_client.get(health_path, headers=headers)).json()
+    assert health["monitored_modules"] == 0
+    assert health["modules"][0]["status"] == "disabled"
+
+    started = await api_client.patch(toggle_path, headers=headers, json={"enabled": True})
+    assert started.json() == {"enabled": True}
+    await test_db.refresh(mod)
+    assert mod.config == {"example_setting": True}
+    assert mod.module_secret == "sec"
+    version = module_configuration_version(mod.updated_at)
+    assert version != original_version
+
+    health = (await api_client.get(health_path, headers=headers)).json()
+    assert health["modules"][0]["status"] == "waiting"
+    assert health["modules"][0]["last_success_at"] == last_success
+
+    await record_module_health(fake_redis, 1, 10, int(time.time()), 2, version)
+    health = (await api_client.get(health_path, headers=headers)).json()
+    assert health["healthy_modules"] == 1
+    await api_client.patch(toggle_path, headers=headers, json={"enabled": True})
+    await test_db.refresh(mod)
+    assert module_configuration_version(mod.updated_at) == version

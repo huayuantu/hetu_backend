@@ -1,4 +1,5 @@
 import logging
+import time
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -6,6 +7,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.collector.drivers import driver_registry
+from app.collector.health import (
+    SiteHealthOut,
+    module_configuration_version,
+    module_health_key,
+    summarize_module_health,
+    summarize_site_health,
+)
 from app.core.database import get_db
 from app.core.redis import get_redis
 from app.domains.auth.deps import get_current_user, require_admin
@@ -146,6 +155,52 @@ async def list_sites(
         )
         for s in sites
     ]
+
+
+@router.get("/{site_id}/collection-health", response_model=SiteHealthOut)
+async def get_site_collection_health(
+    site_id: int,
+    _user: Annotated[SysUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> SiteHealthOut:
+    site = await _ensure_site(db, site_id)
+    rows = (
+        await db.execute(
+            select(ScadaModule, func.count(ScadaVariable.id))
+            .outerjoin(
+                ScadaVariable,
+                (ScadaVariable.module_id == ScadaModule.id) & ScadaVariable.local.is_(False),
+            )
+            .where(ScadaModule.site_id == site_id)
+            .group_by(ScadaModule.id)
+            .order_by(ScadaModule.id)
+        )
+    ).all()
+    if not rows:
+        return summarize_site_health([])
+    async with redis.pipeline(transaction=False) as pipeline:
+        for module, _ in rows:
+            pipeline.hgetall(module_health_key(site_id, module.id))
+        reports = await pipeline.execute()
+
+    now = int(time.time())
+    return summarize_site_health(
+        [
+            summarize_module_health(
+                module_id=module.id,
+                name=module.name,
+                protocol=driver_registry.infer_protocol(module.module_url, module.protocol),
+                enabled=module.enabled and site.status != 0,
+                point_count=count,
+                interval_seconds=max(3, module.poll_interval_seconds or 5),
+                report=report,
+                now=now,
+                configuration_version=module_configuration_version(module.updated_at),
+            )
+            for (module, count), report in zip(rows, reports, strict=True)
+        ]
+    )
 
 
 @router.get("/{site_id}/variables", response_model=list[VariableItemOut])
