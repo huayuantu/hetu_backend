@@ -3,7 +3,7 @@ name: Build and Push V2 Image
 on:
   push:
     tags:
-      - 'v2.*'
+      - 'backend-v2-*'
   workflow_dispatch:
     inputs:
       version:
@@ -33,7 +33,7 @@ jobs:
             VERSION="${{ github.event.inputs.version }}"
           else
             VERSION="${GITHUB_REF#refs/tags/}"
-            VERSION="${VERSION#v}"
+            VERSION="${VERSION#backend-v2-}"
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "V2 Version: $VERSION"
