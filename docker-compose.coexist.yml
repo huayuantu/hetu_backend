@@ -1,0 +1,68 @@
+name: hetu-v2
+services:
+  collector-v2:
+    image: ${REGISTRY:-crpi-uuz3ex5s26cqqb5m.cn-shanghai.personal.cr.aliyuncs.com}/${IMAGE_NAME:-hetu_xinhong/hetu-backend}:${HETU_V2_VERSION:-latest}-v2
+    container_name: hetu-collector-v2
+    restart: unless-stopped
+    command: ["/app/.venv/bin/python", "-m", "app.collector.runner"]
+    env_file:
+      - .env.v2
+    environment:
+      DATABASE_URL: ${V2_DATABASE_URL:-postgresql+asyncpg://hetu:hetu@hetu-db:5432/hetu_v2}
+      REDIS_URL: ${V2_REDIS_URL:-redis://hetu-redis:6379/1}
+      PROMETHEUS_URL: http://hetu-tsdb:9090
+      COLLECTOR_METRICS_HOST: "0.0.0.0"
+      COLLECTOR_METRICS_PORT: "9108"
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:9108/health').status == 200"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      backend_net:
+        aliases:
+          - hetu-collector-v2
+
+  api-v2:
+    image: ${REGISTRY:-crpi-uuz3ex5s26cqqb5m.cn-shanghai.personal.cr.aliyuncs.com}/${IMAGE_NAME:-hetu_xinhong/hetu-backend}:${HETU_V2_VERSION:-latest}-v2
+    container_name: hetu-api-v2
+    restart: unless-stopped
+    command: ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
+    env_file:
+      - .env.v2
+    environment:
+      DATABASE_URL: ${V2_DATABASE_URL:-postgresql+asyncpg://hetu:hetu@hetu-db:5432/hetu_v2}
+      REDIS_URL: ${V2_REDIS_URL:-redis://hetu-redis:6379/1}
+      PROMETHEUS_URL: http://hetu-tsdb:9090
+    ports:
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8001/api/v2/capabilities').status == 200"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      backend_net:
+        aliases:
+          - hetu-api-v2
+      frontend_net:
+        aliases:
+          - hetu-api-v2
+
+networks:
+  backend_net:
+    external: true
+    name: hetu-backend_my_network
+  frontend_net:
+    external: true
+    name: hetu_frontend_frontend_network

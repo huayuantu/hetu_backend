@@ -1,4 +1,4 @@
-name: Build and Push V2 Image
+name: Build and Deploy V2
 
 on:
   push:
@@ -7,16 +7,21 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'V2 镜像版本标签（如 2.0.0，不含 v 前缀）'
+        description: 'V2 镜像版本标签（如 2.0.1，不含 v 前缀）'
         required: true
-        default: '2.0.0'
+        default: '2.0.1'
+      skip_deploy:
+        description: '仅构建推送镜像，不自动部署到生产服务器'
+        type: boolean
+        required: false
+        default: false
 
 env:
   REGISTRY: crpi-uuz3ex5s26cqqb5m.cn-shanghai.personal.cr.aliyuncs.com
   IMAGE_NAME: hetu_xinhong/hetu-backend
 
 jobs:
-  build-v2:
+  build-and-deploy-v2:
     runs-on: ubuntu-latest
 
     steps:
@@ -52,8 +57,117 @@ jobs:
           file: ./v2/Dockerfile
           platforms: linux/amd64
           push: true
+          # 阿里云个人版 ACR 不支持 OCI provenance/sbom attestation，必须显式关闭
+          provenance: false
+          sbom: false
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.ver.outputs.version }}-v2
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest-v2
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest-v2
           cache-to: type=inline
+
+      - name: Render .env.v2 from GitHub Secrets
+        id: render_env
+        if: ${{ github.event.inputs.skip_deploy != 'true' && secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' }}
+        env:
+          REGISTRY: ${{ env.REGISTRY }}
+          IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          HETU_V2_VERSION: ${{ steps.ver.outputs.version }}
+          V2_DATABASE_URL: ${{ secrets.V2_DATABASE_URL || 'postgresql+asyncpg://hetu:hetu@hetu-db:5432/hetu_v2' }}
+          V2_REDIS_URL: ${{ secrets.V2_REDIS_URL || 'redis://hetu-redis:6379/1' }}
+          PROMETHEUS_URL: ${{ secrets.PROMETHEUS_URL || 'http://hetu-tsdb:9090' }}
+          V2_JWT_SECRET: ${{ secrets.V2_JWT_SECRET }}
+          RELEASE_API_TOKEN: ${{ secrets.RELEASE_API_TOKEN }}
+          OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT || 'oss-cn-shanghai.aliyuncs.com' }}
+          OSS_BUCKET_NAME: ${{ secrets.OSS_BUCKET_NAME || 'hetu-scada' }}
+          OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+          UPDATE_ALLOWED_HOSTS: ${{ secrets.UPDATE_ALLOWED_HOSTS }}
+          WEBAUTHN_RP_ID: ${{ secrets.WEBAUTHN_RP_ID || 'app1.xinhong.tech' }}
+          WEBAUTHN_RP_NAME: ${{ secrets.WEBAUTHN_RP_NAME || 'Hetu SCADA Control Center' }}
+          WEBAUTHN_ORIGIN: ${{ secrets.WEBAUTHN_ORIGIN || 'https://app1.xinhong.tech' }}
+          YS_APPKEY: ${{ secrets.YS_APPKEY }}
+          YS_APPSECRET: ${{ secrets.YS_APPSECRET }}
+          IVM_BASE_URL: ${{ secrets.IVM_BASE_URL || 'https://api-ivm.myhuaweicloud.com' }}
+          IVM_USER_ID: ${{ secrets.IVM_USER_ID }}
+          IVM_ACCESS_KEY: ${{ secrets.IVM_ACCESS_KEY }}
+          IVM_SECRET_KEY: ${{ secrets.IVM_SECRET_KEY }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL || 'https://api.deepseek.com/v1' }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL || 'deepseek-chat' }}
+        run: |
+          if [ -z "$V2_JWT_SECRET" ] || [ -z "$RELEASE_API_TOKEN" ]; then
+            echo "⚠️  V2_JWT_SECRET 或 RELEASE_API_TOKEN 尚未在 GitHub Secrets 中配置，将保留服务器现有 .env.v2，仅同步 compose 与更新版本号。"
+            echo "sync_env=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! command -v envsubst >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y gettext-base
+          fi
+
+          envsubst < env.v2.template > .env.v2
+          chmod 600 .env.v2
+          echo "sync_env=true" >> "$GITHUB_OUTPUT"
+          echo "✅ 已通过 GitHub Secrets 渲染 .env.v2"
+
+      - name: Sync compose and .env.v2 to server
+        if: ${{ github.event.inputs.skip_deploy != 'true' && secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' && steps.render_env.outputs.sync_env == 'true' }}
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT || 22 }}
+          source: "docker-compose.coexist.yml,.env.v2"
+          target: ${{ secrets.DEPLOY_V2_PATH || '/home/hetu/hetu_backend_v2' }}
+          strip_components: 0
+          rm: false
+
+      - name: Sync compose only (preserve server .env.v2)
+        if: ${{ github.event.inputs.skip_deploy != 'true' && secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' && steps.render_env.outputs.sync_env != 'true' }}
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT || 22 }}
+          source: "docker-compose.coexist.yml"
+          target: ${{ secrets.DEPLOY_V2_PATH || '/home/hetu/hetu_backend_v2' }}
+          strip_components: 0
+          rm: false
+
+      - name: Pull image and restart V2 containers
+        if: ${{ github.event.inputs.skip_deploy != 'true' && secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' }}
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          REGISTRY: ${{ env.REGISTRY }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          V2_VERSION: ${{ steps.ver.outputs.version }}
+          DEPLOY_V2_PATH: ${{ secrets.DEPLOY_V2_PATH || '/home/hetu/hetu_backend_v2' }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT || 22 }}
+          envs: REGISTRY,REGISTRY_USERNAME,REGISTRY_PASSWORD,V2_VERSION,DEPLOY_V2_PATH
+          script: |
+            set -euo pipefail
+            cd "$DEPLOY_V2_PATH"
+            chmod 600 .env.v2
+
+            if grep -q '^HETU_V2_VERSION=' .env.v2; then
+              sed -i "s/^HETU_V2_VERSION=.*/HETU_V2_VERSION=${V2_VERSION}/" .env.v2
+            else
+              echo "HETU_V2_VERSION=${V2_VERSION}" >> .env.v2
+            fi
+
+            echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY" -u "$REGISTRY_USERNAME" --password-stdin
+            docker compose -f docker-compose.coexist.yml pull
+            docker compose -f docker-compose.coexist.yml up -d
+
+            sleep 4
+            curl -fsS http://127.0.0.1:8001/api/v2/capabilities >/dev/null
+            docker exec hetu-collector-v2 /app/.venv/bin/python -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:9108/health').status == 200"
+            echo "✅ V2 (${V2_VERSION}) 部署与健康检查全部通过"
