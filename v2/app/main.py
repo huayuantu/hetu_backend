@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.redis import get_redis_client
 from app.domains.admin.router import router as admin_router
+from app.domains.ai.router import router as ai_router
 from app.domains.alerts.router import router as alerts_router
 from app.domains.analytics.router import router as analytics_router
 from app.domains.auth.router import router as auth_router
@@ -38,6 +39,7 @@ app.include_router(ledger_router)
 app.include_router(realtime_router)
 app.include_router(platform_router)
 app.include_router(admin_router)
+app.include_router(ai_router)
 
 app.add_middleware(
     CORSMiddleware,

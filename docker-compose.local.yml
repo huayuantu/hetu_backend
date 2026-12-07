@@ -13,6 +13,8 @@ services:
       INTERNAL_API_URL: http://api-v2:18001
     ports:
       - "127.0.0.1:18001:18001"
+    volumes:
+      - ./v2/app:/app/app
     depends_on:
       postgres:
         condition: service_healthy

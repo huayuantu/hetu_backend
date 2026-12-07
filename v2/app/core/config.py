@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     grm_stale_threshold_seconds: int = 15
     grm_batch_size: int = 200
 
+    llm_base_url: str = "https://api.deepseek.com/v1"
+    llm_api_key: str = ""
+    llm_model: str = "deepseek-chat"
+
     @property
     def async_database_url(self) -> str:
         url = self.database_url
