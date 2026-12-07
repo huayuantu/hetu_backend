@@ -2,6 +2,11 @@
 !Dockerfile
 !pyproject.toml
 !uv.lock
+!alembic.ini
 !app/
 !app/**
+!alembic/
+!alembic/**
+!scripts/
+!scripts/**
 **/__pycache__/
