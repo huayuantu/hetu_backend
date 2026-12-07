@@ -45,12 +45,12 @@ jobs:
           username: ${{ secrets.REGISTRY_USERNAME }}
           password: ${{ secrets.REGISTRY_PASSWORD }}
 
-      - name: Build and push V2 image (linux/amd64, linux/arm64)
+      - name: Build and push V2 image (linux/amd64)
         uses: docker/build-push-action@v5
         with:
           context: ./v2
           file: ./v2/Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.ver.outputs.version }}-v2
