@@ -34,6 +34,7 @@ SCENE_LABELS: dict[str, str] = {
     "analytics_query": "自然语言查数",
     "analytics_diagnose": "曲线工艺解读",
     "analytics_report": "巡检 Summary",
+    "alert_rule_recommend": "告警阈值推荐",
 }
 
 PRESET_INSTRUCTIONS: dict[str, str] = {
@@ -1602,3 +1603,144 @@ async def ai_generate_analytics_report(
     if not report:
         raise ValueError("AI 未返回有效报告内容，请重试")
     return AnalyticsAiReportOut(report=report)
+
+
+# ─────────────────────────────────────────────────────────────
+# 告警规则阈值 AI 推荐（自动结合知识库红线、排放标准与当前实时读数）
+# ─────────────────────────────────────────────────────────────
+
+
+class AlertRuleAiRecommendIn(BaseModel):
+    variable_id: int
+
+
+class AlertRuleAiRecommendation(BaseModel):
+    name: str
+    alert_type: Literal["gt", "lt", "gte", "lte", "eq"] = "gt"
+    threshold: float
+    duration: str = "1m"
+    alert_level: Literal["critical", "warning"] = "warning"
+    description: str = ""
+    reason: str = ""
+
+
+class AlertRuleAiRecommendOut(BaseModel):
+    variable_id: int
+    variable_label: str
+    live_value: float | None = None
+    recommendations: list[AlertRuleAiRecommendation] = Field(default_factory=list)
+
+
+async def ai_recommend_alert_rules(
+    db: AsyncSession,
+    redis: Any,
+    site_id: int,
+    user_id: int,
+    payload: AlertRuleAiRecommendIn,
+) -> AlertRuleAiRecommendOut:
+    cfg = await _require_user_llm_ready(redis, user_id)
+    site, variables, rules, live_values = await _load_site_context(db, redis, site_id)
+    if site is None:
+        raise LookupError("站点不存在")
+
+    target_var = next((v for v in variables if v.id == payload.variable_id), None)
+    if target_var is None:
+        raise LookupError("目标监测点位不存在于当前站点")
+
+    var_label = (target_var.details or "").strip() or target_var.name
+    unit = _extract_var_unit(target_var)
+    live_val = live_values.get(target_var.id)
+    existing_rules = [
+        {
+            "name": r.name,
+            "alert_type": r.alert_type,
+            "threshold": r.threshold,
+            "duration": r.duration,
+            "alert_level": r.alert_level,
+        }
+        for r in rules
+        if r.variable_id == target_var.id
+    ]
+
+    system_prompt = (
+        "你是养殖污水处理 SCADA 系统的告警规则配置专家。\n"
+        "请严格结合【企业运维知识库】中的池体量程红线、国家/地方排放标准与应急排查 SOP（必要时调用 kb_search/kb_read 查阅），"
+        "为指定监测点位推荐 1~2 条最实用的 SCADA 告警规则（例如既有高限又有低限的指标如 DO、pH、液位可推荐 2 条；单向超标指标如 COD、氨氮推荐 1~2 级告警）。\n"
+        "严格规则：\n"
+        "1. 规则名称必须使用清晰易懂的中文点位名，不要用原始 PLC 英文编码。\n"
+        "2. alert_type 只能是 'gt'、'lt'、'gte'、'lte'、'eq' 之一。\n"
+        "3. duration 只能是 '0s'、'30s'、'1m'、'5m'、'15m' 之一（模拟量建议 1m 或 5m 防抖）。\n"
+        "4. alert_level 只能是 'critical' 或 'warning'。\n"
+        "5. description 必须给出 1~2 句具体的现场处置建议（结合知识库 SOP）。\n"
+        "6. reason 必须明确说明阈值设定依据（优先注明引用的知识库文档标题或条款，如《KB-001 工艺红线总表》）。\n"
+        "7. 必须仅输出合法 JSON："
+        '{"recommendations": [{"name": "一级好氧池溶解氧偏低告警", "alert_type": "lt", "threshold": 1.5, "duration": "1m", "alert_level": "warning", "description": "检查罗茨风机频率与出口风压，排查曝气盘堵塞或进水冲击负荷", "reason": "依据《KB-001 工艺红线总表》好氧池 DO < 1.5 mg/L 硝化受阻"}]}'
+    )
+    context_json = json.dumps(
+        {
+            "site_name": site.name,
+            "variable": {
+                "id": target_var.id,
+                "name": target_var.name,
+                "details": target_var.details or "",
+                "group": target_var.group or "",
+                "type": target_var.type,
+                "unit": unit,
+                "live_value": round(live_val, 3) if live_val is not None else None,
+            },
+            "existing_rules_on_this_variable": existing_rules,
+        },
+        ensure_ascii=False,
+    )
+    parsed = await _call_llm_json(
+        redis=redis,
+        user_id=user_id,
+        site_id=site.id,
+        site_name=site.name,
+        scene="alert_rule_recommend",
+        cfg=cfg,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": f"请为以下监测点位推荐告警规则与阈值：\n{context_json}"},
+        ],
+    )
+
+    raw_list = parsed.get("recommendations")
+    valid_types = {"gt", "lt", "gte", "lte", "eq"}
+    valid_durations = {"0s", "30s", "1m", "5m", "15m"}
+    out_recs: list[AlertRuleAiRecommendation] = []
+    if isinstance(raw_list, list):
+        for item in raw_list[:3]:
+            if not isinstance(item, dict):
+                continue
+            raw_th = item.get("threshold")
+            if not isinstance(raw_th, (int, float)):
+                continue
+            atype_raw = str(item.get("alert_type") or "gt")
+            atype: Literal["gt", "lt", "gte", "lte", "eq"] = (
+                atype_raw if atype_raw in valid_types else "gt"  # type: ignore[assignment]
+            )
+            dur_raw = str(item.get("duration") or "1m")
+            dur = dur_raw if dur_raw in valid_durations else "1m"
+            lvl_raw = str(item.get("alert_level") or "warning")
+            lvl: Literal["critical", "warning"] = "critical" if lvl_raw == "critical" else "warning"
+            out_recs.append(
+                AlertRuleAiRecommendation(
+                    name=str(item.get("name") or f"{var_label}越限告警").strip()[:80],
+                    alert_type=atype,
+                    threshold=round(float(raw_th), 3),
+                    duration=dur,
+                    alert_level=lvl,
+                    description=str(item.get("description") or "").strip()[:240],
+                    reason=str(item.get("reason") or "").strip()[:200],
+                )
+            )
+
+    if not out_recs:
+        raise ValueError("AI 未能生成有效的阈值推荐，请重试")
+    return AlertRuleAiRecommendOut(
+        variable_id=target_var.id,
+        variable_label=var_label,
+        live_value=round(live_val, 3) if live_val is not None else None,
+        recommendations=out_recs,
+    )

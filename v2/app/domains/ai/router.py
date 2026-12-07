@@ -34,6 +34,8 @@ from app.domains.ai.service import (
     AiComposeOut,
     AiPolicyOut,
     AiPolicyUpdateIn,
+    AlertRuleAiRecommendIn,
+    AlertRuleAiRecommendOut,
     AnalyticsAiDiagnoseIn,
     AnalyticsAiDiagnoseOut,
     AnalyticsAiQueryIn,
@@ -53,6 +55,7 @@ from app.domains.ai.service import (
     ai_diagnose_analytics,
     ai_generate_analytics_report,
     ai_query_analytics,
+    ai_recommend_alert_rules,
     build_site_inventory,
     compose_dashboard,
     delete_user_llm_config,
@@ -470,6 +473,24 @@ async def analytics_ai_report(
 ) -> AnalyticsAiReportOut:
     try:
         return await ai_generate_analytics_report(db, redis, site_id, user.id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@router.post("/api/v2/sites/{site_id}/alerts/ai-recommend", response_model=AlertRuleAiRecommendOut)
+async def alerts_ai_recommend(
+    site_id: int,
+    payload: AlertRuleAiRecommendIn,
+    user: Annotated[SysUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> AlertRuleAiRecommendOut:
+    try:
+        return await ai_recommend_alert_rules(db, redis, site_id, user.id, payload)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
