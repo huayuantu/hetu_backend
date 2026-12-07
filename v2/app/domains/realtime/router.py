@@ -1,4 +1,5 @@
 import time
+import uuid
 from typing import Annotated, Any
 
 import jwt
@@ -11,6 +12,7 @@ from app.core.redis import get_redis
 from app.core.security import decode_access_token
 from app.domains.auth.deps import require_admin
 from app.domains.realtime.commands import CommandService
+from app.domains.realtime.demand import clear_connection_demand, set_connection_demand
 from app.domains.realtime.hub import read_snapshot, realtime_hub
 from app.models.existing import SysUser
 
@@ -73,6 +75,16 @@ async def realtime_websocket(
 
     await websocket.accept()
     realtime_hub.register(websocket)
+    conn_id = uuid.uuid4().hex
+    sub_demands: dict[str, tuple[int, list[int]]] = {}
+
+    async def _sync_site_demand(site_id: int, *, notify_wake: bool) -> None:
+        merged: set[int] = set()
+        for sid, vids in sub_demands.values():
+            if sid == site_id:
+                merged.update(vids)
+        await set_connection_demand(redis, conn_id, site_id, merged, notify_wake=notify_wake)
+
     try:
         while True:
             msg = await websocket.receive_json()
@@ -80,6 +92,8 @@ async def realtime_websocket(
 
             if msg_type == "ping":
                 await websocket.send_json({"type": "pong", "ts": int(time.time())})
+                for sid in {s for s, vids in sub_demands.values() if vids}:
+                    await _sync_site_demand(sid, notify_wake=False)
             elif msg_type == "subscribe":
                 raw_site_id = msg.get("siteId", msg.get("site_id"))
                 if raw_site_id is None:
@@ -88,7 +102,12 @@ async def realtime_websocket(
                 site_id = int(raw_site_id)
                 raw_vars = msg.get("variableIds", msg.get("variable_ids", []))
                 variable_ids = [int(v) for v in raw_vars]
+                prev = sub_demands.get(sub_id)
+                sub_demands[sub_id] = (site_id, variable_ids)
                 realtime_hub.subscribe(websocket, sub_id, site_id, variable_ids)
+                if prev is not None and prev[0] != site_id:
+                    await _sync_site_demand(prev[0], notify_wake=False)
+                await _sync_site_demand(site_id, notify_wake=bool(variable_ids))
                 points = await read_snapshot(redis, site_id, variable_ids)
                 await websocket.send_json(
                     {
@@ -101,7 +120,13 @@ async def realtime_websocket(
             elif msg_type == "unsubscribe":
                 sub_id = str(msg.get("subId", "default"))
                 realtime_hub.unsubscribe(websocket, sub_id)
+                removed = sub_demands.pop(sub_id, None)
+                if removed is not None:
+                    await _sync_site_demand(removed[0], notify_wake=False)
     except WebSocketDisconnect:
         pass
     finally:
         realtime_hub.unregister(websocket)
+        touched_sites = {sid for sid, _ in sub_demands.values()}
+        if touched_sites:
+            await clear_connection_demand(redis, conn_id, touched_sites)

@@ -107,13 +107,16 @@ def summarize_module_health(
     report: dict[str, str],
     now: int,
     configuration_version: str,
+    archive_interval_seconds: int | None = None,
 ) -> ModuleHealthOut:
     last_report = int(report["last_report_at"]) if "last_report_at" in report else None
     last_success = int(report["last_success_at"]) if "last_success_at" in report else None
     valid = int(report["valid_points"]) if "valid_points" in report else None
     push = protocol == "mqtt"
     freshness_seconds = max(
-        60 if push else settings.grm_stale_threshold_seconds, interval_seconds * 3
+        60 if push else settings.grm_stale_threshold_seconds,
+        interval_seconds * 3,
+        0 if (push or archive_interval_seconds is None) else archive_interval_seconds + 20,
     )
 
     state: ModuleHealthState

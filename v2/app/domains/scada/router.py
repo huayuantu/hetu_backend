@@ -185,22 +185,24 @@ async def get_site_collection_health(
         reports = await pipeline.execute()
 
     now = int(time.time())
-    return summarize_site_health(
-        [
+    module_summaries = []
+    for (module, count), report in zip(rows, reports, strict=True):
+        inferred_protocol = driver_registry.infer_protocol(module.module_url, module.protocol)
+        module_summaries.append(
             summarize_module_health(
                 module_id=module.id,
                 name=module.name,
-                protocol=driver_registry.infer_protocol(module.module_url, module.protocol),
+                protocol=inferred_protocol,
                 enabled=module.enabled and site.status != 0,
                 point_count=count,
                 interval_seconds=max(3, module.poll_interval_seconds or 5),
+                archive_interval_seconds=max(5, module.history_push_interval_seconds or 60),
                 report=report,
                 now=now,
                 configuration_version=module_configuration_version(module.updated_at),
             )
-            for (module, count), report in zip(rows, reports, strict=True)
-        ]
-    )
+        )
+    return summarize_site_health(module_summaries)
 
 
 @router.get("/{site_id}/variables", response_model=list[VariableItemOut])
