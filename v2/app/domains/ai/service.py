@@ -12,6 +12,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.domains.ai.kb import (
+    build_kb_system_block,
+    execute_kb_tool,
+    get_kb_tool_schemas,
+)
 from app.domains.realtime.hub import read_snapshot
 from app.models.existing import ScadaModule, ScadaRule, ScadaSite, ScadaVariable, SysUser
 
@@ -325,26 +330,22 @@ async def save_llm_config(redis: Any, payload: LlmConfigUpdateIn) -> LlmRuntimeC
 
 
 async def get_ai_policy(redis: Any) -> AiPolicyOut:
-    allow_fallback = False
     daily_limit = 100
     raw = await redis.get(AI_POLICY_REDIS_KEY)
     if raw:
         try:
             text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
             data = json.loads(text)
-            allow_fallback = bool(data.get("allow_fallback", False))
             raw_limit = data.get("daily_limit", 100)
             if isinstance(raw_limit, int) and 0 <= raw_limit <= 10000:
                 daily_limit = raw_limit
         except (ValueError, TypeError):
             pass
-    platform_cfg = await get_llm_config(redis)
-    platform_ok = bool(platform_cfg.base_url and platform_cfg.model and platform_cfg.api_key.strip())
     return AiPolicyOut(
-        allow_fallback=allow_fallback,
+        allow_fallback=False,
         daily_limit=daily_limit,
-        platform_configured=platform_ok,
-        platform_model=platform_cfg.model if platform_ok else "",
+        platform_configured=False,
+        platform_model="",
     )
 
 
@@ -353,7 +354,7 @@ async def save_ai_policy(redis: Any, payload: AiPolicyUpdateIn) -> AiPolicyOut:
         AI_POLICY_REDIS_KEY,
         json.dumps(
             {
-                "allow_fallback": bool(payload.allow_fallback),
+                "allow_fallback": False,
                 "daily_limit": int(payload.daily_limit),
             }
         ),
@@ -409,10 +410,6 @@ async def resolve_user_llm_config(
     personal = await get_user_personal_llm_config(redis, user_id)
     if personal and personal.base_url and personal.model and personal.api_key:
         return personal, "personal", policy
-    if policy.allow_fallback:
-        platform_cfg = await get_llm_config(redis)
-        if platform_cfg.base_url and platform_cfg.model and platform_cfg.api_key:
-            return platform_cfg, "platform", policy
     if personal:
         return personal, "unconfigured", policy
     return (
@@ -639,17 +636,11 @@ async def _require_user_llm_ready(
     redis: Any,
     user_id: int,
 ) -> LlmRuntimeConfig:
-    cfg, source, policy = await resolve_user_llm_config(redis, user_id)
+    cfg, source, _policy = await resolve_user_llm_config(redis, user_id)
     if source == "unconfigured" or not cfg.api_key or not cfg.base_url or not cfg.model:
         raise ValueError(
             "你尚未配置个人 AI 接口，请前往「系统设置 → 我的 AI 配置与用量」填写个人 OpenAI 兼容 API Key"
         )
-    if policy.daily_limit > 0:
-        today_calls = await _get_today_calls(redis, user_id)
-        if today_calls >= policy.daily_limit:
-            raise ValueError(
-                f"今日 AI 调用次数已达上限（{policy.daily_limit} 次），请明日再试或联系管理员调整限额"
-            )
     return cfg
 
 
@@ -1155,6 +1146,175 @@ class AnalyticsAiReportOut(BaseModel):
     report: str
 
 
+def _parse_tool_args(raw_args: Any) -> dict[str, Any]:
+    if isinstance(raw_args, dict):
+        return raw_args
+    if isinstance(raw_args, str) and raw_args.strip():
+        try:
+            loaded = json.loads(raw_args)
+            if isinstance(loaded, dict):
+                return loaded
+        except ValueError:
+            return {}
+    return {}
+
+
+async def _invoke_llm_with_kb_tools(
+    *,
+    redis: Any,
+    cfg: LlmRuntimeConfig,
+    messages: list[dict[str, str]],
+    site_id: int | None,
+    scene_label: str,
+    enable_tools: bool,
+    timeout: float = 45.0,
+) -> LlmCallResult:
+    if not enable_tools:
+        return await _invoke_llm(cfg, messages, temperature=0.2, json_mode=True, timeout=timeout)
+
+    base = normalize_base_url(cfg.base_url)
+    headers = {
+        "Authorization": f"Bearer {cfg.api_key}",
+        "Content-Type": "application/json",
+    }
+    tools = get_kb_tool_schemas(cfg.api_mode)
+    total_in = 0
+    total_out = 0
+    total_tok = 0
+    start_all = time.perf_counter()
+
+    if cfg.api_mode == "responses":
+        endpoint = f"{base}/responses"
+        system_parts = [m["content"] for m in messages if m.get("role") == "system" and m.get("content")]
+        instructions = "\n\n".join(system_parts)
+        input_items: list[dict[str, Any]] = [
+            {"role": m["role"], "content": m["content"]}
+            for m in messages
+            if m.get("role") != "system"
+        ]
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for round_idx in range(4):
+                req_body: dict[str, Any] = {
+                    "model": cfg.model,
+                    "input": input_items,
+                    "temperature": 0.2,
+                    "text": {"format": {"type": "json_object"}},
+                }
+                if instructions:
+                    req_body["instructions"] = instructions
+                if round_idx < 3:
+                    req_body["tools"] = tools
+
+                resp = await client.post(endpoint, headers=headers, json=req_body)
+                if resp.status_code in {400, 422} and round_idx == 0 and "tools" in req_body:
+                    return await _invoke_llm(cfg, messages, temperature=0.2, json_mode=True, timeout=timeout)
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"LLM 请求失败 (HTTP {resp.status_code}): {resp.text[:240]}")
+
+                body = resp.json()
+                in_t, out_t, tot_t = _extract_usage_tokens(body)
+                total_in += in_t
+                total_out += out_t
+                total_tok += tot_t
+
+                output_items = body.get("output") if isinstance(body.get("output"), list) else []
+                fn_calls = [
+                    it for it in output_items if isinstance(it, dict) and it.get("type") == "function_call"
+                ]
+                if not fn_calls or round_idx >= 3:
+                    content = _extract_responses_text(body)
+                    return LlmCallResult(
+                        content=content,
+                        prompt_tokens=total_in,
+                        completion_tokens=total_out,
+                        total_tokens=total_tok,
+                        latency_ms=max(1, int((time.perf_counter() - start_all) * 1000)),
+                    )
+
+                for call in fn_calls:
+                    input_items.append(call)
+                    call_id = str(call.get("call_id") or call.get("id") or "")
+                    fn_name = str(call.get("name") or "")
+                    fn_args = _parse_tool_args(call.get("arguments"))
+                    tool_out = await execute_kb_tool(
+                        redis,
+                        tool_name=fn_name,
+                        arguments=fn_args,
+                        site_id=site_id,
+                        scene_label=scene_label,
+                    )
+                    input_items.append(
+                        {
+                            "type": "function_call_output",
+                            "call_id": call_id,
+                            "output": tool_out,
+                        }
+                    )
+    else:
+        endpoint = f"{base}/chat/completions"
+        conv: list[dict[str, Any]] = [dict(m) for m in messages]
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for round_idx in range(4):
+                req_body = {
+                    "model": cfg.model,
+                    "messages": conv,
+                    "temperature": 0.2,
+                    "response_format": {"type": "json_object"},
+                }
+                if round_idx < 3:
+                    req_body["tools"] = tools
+                    req_body["tool_choice"] = "auto"
+
+                resp = await client.post(endpoint, headers=headers, json=req_body)
+                if resp.status_code in {400, 422} and round_idx == 0 and "tools" in req_body:
+                    return await _invoke_llm(cfg, messages, temperature=0.2, json_mode=True, timeout=timeout)
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"LLM 请求失败 (HTTP {resp.status_code}): {resp.text[:240]}")
+
+                body = resp.json()
+                in_t, out_t, tot_t = _extract_usage_tokens(body)
+                total_in += in_t
+                total_out += out_t
+                total_tok += tot_t
+
+                msg = body.get("choices", [{}])[0].get("message", {})
+                tool_calls = msg.get("tool_calls") if isinstance(msg, dict) else None
+                if not isinstance(tool_calls, list) or not tool_calls or round_idx >= 3:
+                    content = str(msg.get("content", "") if isinstance(msg, dict) else "").strip()
+                    return LlmCallResult(
+                        content=content,
+                        prompt_tokens=total_in,
+                        completion_tokens=total_out,
+                        total_tokens=total_tok,
+                        latency_ms=max(1, int((time.perf_counter() - start_all) * 1000)),
+                    )
+
+                conv.append(msg)
+                for tc in tool_calls:
+                    if not isinstance(tc, dict):
+                        continue
+                    tc_id = str(tc.get("id") or "")
+                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                    fn_name = str(fn.get("name") or "")
+                    fn_args = _parse_tool_args(fn.get("arguments"))
+                    tool_out = await execute_kb_tool(
+                        redis,
+                        tool_name=fn_name,
+                        arguments=fn_args,
+                        site_id=site_id,
+                        scene_label=scene_label,
+                    )
+                    conv.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc_id,
+                            "content": tool_out,
+                        }
+                    )
+
+    return await _invoke_llm(cfg, messages, temperature=0.2, json_mode=True, timeout=timeout)
+
+
 async def _call_llm_json(
     *,
     redis: Any,
@@ -1164,15 +1324,30 @@ async def _call_llm_json(
     scene: str,
     cfg: LlmRuntimeConfig,
     messages: list[dict[str, str]],
-    timeout: float = 40.0,
+    timeout: float = 45.0,
 ) -> dict[str, Any]:
+    scene_label = SCENE_LABELS.get(scene, scene)
+    kb_block, has_tool_docs = await build_kb_system_block(
+        redis,
+        site_id=site_id,
+        scene_label=scene_label,
+    )
+    enriched_messages = [dict(m) for m in messages]
+    if kb_block:
+        if enriched_messages and enriched_messages[0].get("role") == "system":
+            enriched_messages[0]["content"] = f"{enriched_messages[0]['content']}{kb_block}"
+        else:
+            enriched_messages.insert(0, {"role": "system", "content": kb_block.strip()})
+
     result: LlmCallResult | None = None
     try:
-        result = await _invoke_llm(
-            cfg,
-            messages,
-            temperature=0.2,
-            json_mode=True,
+        result = await _invoke_llm_with_kb_tools(
+            redis=redis,
+            cfg=cfg,
+            messages=enriched_messages,
+            site_id=site_id,
+            scene_label=scene_label,
+            enable_tools=has_tool_docs,
             timeout=timeout,
         )
         parsed = _extract_json_object(result.content)

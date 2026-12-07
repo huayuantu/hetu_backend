@@ -1,4 +1,4 @@
-"""AI 助手配置（按用户独立 Key、双协议与上游模型拉取）、用量统计与业务编排 API 路由。"""
+"""AI 助手配置（按用户独立 Key、双协议与上游模型拉取）、用量统计、全局知识库与业务编排 API 路由。"""
 
 from typing import Annotated, Any
 
@@ -7,6 +7,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.redis import get_redis
+from app.domains.ai.kb import (
+    KbDocCreateIn,
+    KbDocRecord,
+    KbDocUpdateIn,
+    KbFileParseIn,
+    KbListOut,
+    KbParsedPreviewOut,
+    KbTestQueryIn,
+    KbTestQueryOut,
+    KbUrlFetchIn,
+    create_kb_doc,
+    delete_kb_doc,
+    fetch_url_to_markdown,
+    get_kb_doc,
+    list_kb_docs,
+    parse_uploaded_file_base64,
+    resync_url_kb_doc,
+    search_kb_docs,
+    seed_missing_industry_docs,
+    update_kb_doc,
+)
 from app.domains.ai.service import (
     AdminUsersAiUsageOut,
     AiComposeIn,
@@ -136,7 +157,7 @@ async def get_my_ai_usage(
 
 
 # ─────────────────────────────────────────────────────────────
-# 管理员：AI 策略、全员用量汇总、代配专属 Key 及平台兜底配置
+# 管理员：AI 限额策略、全员用量汇总与代配专属 Key
 # ─────────────────────────────────────────────────────────────
 
 
@@ -252,7 +273,123 @@ async def test_ai_config(
 
 
 # ─────────────────────────────────────────────────────────────
-# 站点 AI 业务能力（按调用用户独立鉴权、计费与限流）
+# 全应用 Agent 共享知识库管理（文档 CRUD、文件/URL 解析、查库测试）
+# ─────────────────────────────────────────────────────────────
+
+
+@router.get("/api/v2/ai/kb/docs", response_model=KbListOut)
+async def api_list_kb_docs(
+    _user: Annotated[SysUser, Depends(get_current_user)],
+    redis: Annotated[Any, Depends(get_redis)],
+    site_id: int | None = Query(default=None),
+    category: str | None = Query(default=None),
+    keyword: str | None = Query(default=None),
+) -> KbListOut:
+    return await list_kb_docs(redis, site_id=site_id, category=category, keyword=keyword)
+
+
+@router.get("/api/v2/ai/kb/docs/{doc_id}", response_model=KbDocRecord)
+async def api_get_kb_doc(
+    doc_id: str,
+    _user: Annotated[SysUser, Depends(get_current_user)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> KbDocRecord:
+    doc = await get_kb_doc(redis, doc_id)
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="知识库文档不存在")
+    return doc
+
+
+@router.post("/api/v2/ai/kb/docs", response_model=KbDocRecord)
+async def api_create_kb_doc(
+    payload: KbDocCreateIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> KbDocRecord:
+    return await create_kb_doc(redis, payload)
+
+
+@router.put("/api/v2/ai/kb/docs/{doc_id}", response_model=KbDocRecord)
+async def api_update_kb_doc(
+    doc_id: str,
+    payload: KbDocUpdateIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> KbDocRecord:
+    updated = await update_kb_doc(redis, doc_id, payload)
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="知识库文档不存在")
+    return updated
+
+
+@router.delete("/api/v2/ai/kb/docs/{doc_id}")
+async def api_delete_kb_doc(
+    doc_id: str,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> dict[str, bool]:
+    ok = await delete_kb_doc(redis, doc_id)
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="知识库文档不存在")
+    return {"ok": True}
+
+
+@router.post("/api/v2/ai/kb/parse-file", response_model=KbParsedPreviewOut)
+async def api_parse_kb_file(
+    payload: KbFileParseIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+) -> KbParsedPreviewOut:
+    return parse_uploaded_file_base64(payload.filename, payload.content_base64)
+
+
+@router.post("/api/v2/ai/kb/fetch-url", response_model=KbParsedPreviewOut)
+async def api_fetch_kb_url(
+    payload: KbUrlFetchIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+) -> KbParsedPreviewOut:
+    return await fetch_url_to_markdown(payload.url)
+
+
+@router.post("/api/v2/ai/kb/docs/{doc_id}/resync", response_model=KbDocRecord)
+async def api_resync_kb_doc(
+    doc_id: str,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> KbDocRecord:
+    doc, err = await resync_url_kb_doc(redis, doc_id)
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err or "重新抓取失败")
+    return doc
+
+
+@router.post("/api/v2/ai/kb/seed-defaults")
+async def api_seed_kb_defaults(
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> dict[str, int]:
+    added = await seed_missing_industry_docs(redis)
+    return {"added": added}
+
+
+@router.post("/api/v2/ai/kb/test-query", response_model=KbTestQueryOut)
+async def api_test_kb_query(
+    payload: KbTestQueryIn,
+    _user: Annotated[SysUser, Depends(get_current_user)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> KbTestQueryOut:
+    listing = await list_kb_docs(redis, site_id=payload.site_id, enabled_only=True)
+    pinned_titles = [f"[{d.id}] {d.title}" for d in listing.docs if d.mode == "pinned"]
+    hits = await search_kb_docs(redis, payload.query, site_id=payload.site_id, limit=5)
+    return KbTestQueryOut(
+        query=payload.query,
+        site_id=payload.site_id,
+        pinned_docs=pinned_titles,
+        hits=hits,
+    )
+
+
+# ─────────────────────────────────────────────────────────────
+# 站点 AI 业务能力（按调用用户独立鉴权、计费与限流 + 自动共享知识库）
 # ─────────────────────────────────────────────────────────────
 
 

@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.redis import get_redis_client
 from app.domains.admin.router import router as admin_router
+from app.domains.ai.kb import ensure_kb_seeded
 from app.domains.ai.router import router as ai_router
 from app.domains.alerts.router import router as alerts_router
 from app.domains.analytics.router import router as analytics_router
@@ -22,7 +23,9 @@ from app.domains.scada.uploads_router import router as platform_router
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
-    bridge = RedisDeltaBridge(redis=get_redis_client())
+    redis = get_redis_client()
+    await ensure_kb_seeded(redis)
+    bridge = RedisDeltaBridge(redis=redis)
     bridge.start()
     try:
         yield

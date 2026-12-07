@@ -214,3 +214,147 @@ async def test_ai_config_and_inventory_and_compose_filters_hallucinations(
     assert au["total_calls"] == 2
     assert au["total_tokens"] == 2420
     assert au["configured_users"] == 1
+
+
+@pytest.mark.integration
+async def test_knowledge_base_seed_crud_and_tool_calling(
+    api_client: AsyncClient,
+    test_db: AsyncSession,
+    seed_user: SysUser,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = ScadaSite(id=11, name="养殖示范站", status=1)
+    module = ScadaModule(
+        id=21,
+        site_id=11,
+        name="PLC-1",
+        protocol="grm",
+        module_number="GRM011",
+        module_secret="sec",
+        module_url="http://plc.local",
+        enabled=True,
+    )
+    var_do = ScadaVariable(
+        id=201,
+        module_id=21,
+        name="DO_01",
+        details="一级好氧池溶解氧",
+        type="F",
+        group="生化池",
+    )
+    test_db.add_all([site, module, var_do])
+    await test_db.commit()
+
+    token = create_access_token(seed_user.id, seed_user.username, ["admin"])
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. 首次拉取自动初始化 6 篇养殖污水处理行业参考文档
+    list_resp = await api_client.get("/api/v2/ai/kb/docs", headers=headers)
+    assert list_resp.status_code == 200
+    kb_list = list_resp.json()
+    assert kb_list["total"] == 6
+    assert kb_list["pinned_count"] == 1
+
+    # 2. 创建站点专属池体参数表
+    create_resp = await api_client.post(
+        "/api/v2/ai/kb/docs",
+        headers=headers,
+        json={
+            "title": "养殖示范站池体尺寸表",
+            "category": "工艺与量程",
+            "site_ids": [11],
+            "mode": "tool",
+            "content": "调节池有效水深 4.8m，目标液位 1.5~3.6m，高液位报警 4.2m。",
+        },
+    )
+    assert create_resp.status_code == 200
+    created_id = create_resp.json()["id"]
+
+    # 3. 测试查库接口命中新文档 + 行业标准
+    tq = await api_client.post(
+        "/api/v2/ai/kb/test-query",
+        headers=headers,
+        json={"query": "调节池 4.8m 液位", "site_id": 11},
+    )
+    assert tq.status_code == 200
+    assert any(h["doc_id"] == created_id for h in tq.json()["hits"])
+
+    # 4. 配置个人 Key 并模拟 Chat Completions 工具调用两轮（Round 1 调 kb_read -> Round 2 输出 JSON）
+    await api_client.put(
+        "/api/v2/me/ai/config",
+        headers=headers,
+        json={
+            "base_url": "https://api.deepseek.com/v1",
+            "model": "deepseek-chat",
+            "api_mode": "chat_completions",
+            "api_key": "sk-kb-test-123456",
+        },
+    )
+
+    call_count = {"n": 0}
+    real_post = httpx.AsyncClient.post
+
+    class _ToolCallResp:
+        status_code = 200
+        text = "ok"
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_kb_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "kb_read",
+                                        "arguments": f'{{"doc_id":"{created_id}"}}',
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 500, "completion_tokens": 30, "total_tokens": 530},
+            }
+
+    class _FinalResp:
+        status_code = 200
+        text = "ok"
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": '{"variable_ids":[201],"time_range":"24h","step":300,"view_mode":"dual","summary":"已结合知识库匹配溶解氧"}',
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 700, "completion_tokens": 50, "total_tokens": 750},
+            }
+
+    async def _fake_post(self: Any, url: Any, *args: Any, **kwargs: Any) -> Any:
+        if "chat/completions" in str(url):
+            call_count["n"] += 1
+            return _ToolCallResp() if call_count["n"] == 1 else _FinalResp()
+        return await real_post(self, url, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
+
+    q_resp = await api_client.post(
+        "/api/v2/sites/11/analytics/ai-query",
+        headers=headers,
+        json={"prompt": "看下好氧池溶解氧"},
+    )
+    assert q_resp.status_code == 200
+    assert call_count["n"] == 2  # 确认完整走了 kb_read 工具回路！
+
+    doc_after = await api_client.get(f"/api/v2/ai/kb/docs/{created_id}", headers=headers)
+    assert doc_after.status_code == 200
+    assert doc_after.json()["hits"] >= 1
+
