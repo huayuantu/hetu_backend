@@ -1,15 +1,18 @@
-"""AI 助手配置与总览构建 API 路由。"""
+"""AI 助手配置（按用户独立 Key、双协议与上游模型拉取）、用量统计与业务编排 API 路由。"""
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.redis import get_redis
 from app.domains.ai.service import (
+    AdminUsersAiUsageOut,
     AiComposeIn,
     AiComposeOut,
+    AiPolicyOut,
+    AiPolicyUpdateIn,
     AnalyticsAiDiagnoseIn,
     AnalyticsAiDiagnoseOut,
     AnalyticsAiQueryIn,
@@ -18,18 +21,31 @@ from app.domains.ai.service import (
     AnalyticsAiReportOut,
     LlmConfigOut,
     LlmConfigUpdateIn,
+    LlmModelsIn,
+    LlmModelsOut,
     LlmRuntimeConfig,
     LlmTestIn,
     LlmTestOut,
     SiteInventoryOut,
+    UserAiConfigOut,
+    UserAiUsageOut,
     ai_diagnose_analytics,
     ai_generate_analytics_report,
     ai_query_analytics,
     build_site_inventory,
     compose_dashboard,
+    delete_user_llm_config,
+    fetch_upstream_models,
+    get_admin_users_ai_usage,
+    get_ai_policy,
     get_llm_config,
+    get_user_ai_config_out,
+    get_user_ai_usage,
+    get_user_personal_llm_config,
     normalize_base_url,
+    save_ai_policy,
     save_llm_config,
+    save_user_llm_config,
     test_llm_connection,
     to_config_out,
 )
@@ -37,6 +53,167 @@ from app.domains.auth.deps import get_current_user, require_admin
 from app.models.existing import SysUser
 
 router = APIRouter(tags=["ai"])
+
+
+# ─────────────────────────────────────────────────────────────
+# 个人 AI 配置、上游模型拉取、连通性测试与个人用量统计
+# ─────────────────────────────────────────────────────────────
+
+
+@router.get("/api/v2/me/ai/config", response_model=UserAiConfigOut)
+async def get_my_ai_config(
+    user: Annotated[SysUser, Depends(get_current_user)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> UserAiConfigOut:
+    return await get_user_ai_config_out(redis, user.id)
+
+
+@router.put("/api/v2/me/ai/config", response_model=UserAiConfigOut)
+async def update_my_ai_config(
+    payload: LlmConfigUpdateIn,
+    user: Annotated[SysUser, Depends(get_current_user)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> UserAiConfigOut:
+    await save_user_llm_config(redis, user.id, payload)
+    return await get_user_ai_config_out(redis, user.id)
+
+
+@router.delete("/api/v2/me/ai/config", response_model=UserAiConfigOut)
+async def clear_my_ai_config(
+    user: Annotated[SysUser, Depends(get_current_user)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> UserAiConfigOut:
+    await delete_user_llm_config(redis, user.id)
+    return await get_user_ai_config_out(redis, user.id)
+
+
+@router.post("/api/v2/me/ai/test", response_model=LlmTestOut)
+async def test_my_ai_config(
+    payload: LlmTestIn,
+    user: Annotated[SysUser, Depends(get_current_user)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> LlmTestOut:
+    saved = await get_user_personal_llm_config(redis, user.id)
+    effective = LlmRuntimeConfig(
+        base_url=normalize_base_url(payload.base_url)
+        if payload.base_url
+        else (saved.base_url if saved else ""),
+        model=payload.model.strip() if payload.model else (saved.model if saved else ""),
+        api_mode=payload.api_mode or (saved.api_mode if saved else "chat_completions"),
+        api_key=payload.api_key.strip()
+        if payload.api_key and payload.api_key.strip()
+        else (saved.api_key if saved else ""),
+    )
+    return await test_llm_connection(effective)
+
+
+@router.post("/api/v2/me/ai/models", response_model=LlmModelsOut)
+async def list_my_ai_models(
+    payload: LlmModelsIn,
+    user: Annotated[SysUser, Depends(get_current_user)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> LlmModelsOut:
+    saved = await get_user_personal_llm_config(redis, user.id)
+    effective = LlmRuntimeConfig(
+        base_url=normalize_base_url(payload.base_url)
+        if payload.base_url
+        else (saved.base_url if saved else ""),
+        api_key=payload.api_key.strip()
+        if payload.api_key and payload.api_key.strip()
+        else (saved.api_key if saved else ""),
+        model="",
+    )
+    return await fetch_upstream_models(effective)
+
+
+@router.get("/api/v2/me/ai/usage", response_model=UserAiUsageOut)
+async def get_my_ai_usage(
+    user: Annotated[SysUser, Depends(get_current_user)],
+    redis: Annotated[Any, Depends(get_redis)],
+    month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+) -> UserAiUsageOut:
+    return await get_user_ai_usage(redis, user.id, month=month)
+
+
+# ─────────────────────────────────────────────────────────────
+# 管理员：AI 策略、全员用量汇总、代配专属 Key 及平台兜底配置
+# ─────────────────────────────────────────────────────────────
+
+
+@router.get("/api/v2/admin/ai/policy", response_model=AiPolicyOut)
+async def read_admin_ai_policy(
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> AiPolicyOut:
+    return await get_ai_policy(redis)
+
+
+@router.put("/api/v2/admin/ai/policy", response_model=AiPolicyOut)
+async def update_admin_ai_policy(
+    payload: AiPolicyUpdateIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> AiPolicyOut:
+    return await save_ai_policy(redis, payload)
+
+
+@router.get("/api/v2/admin/ai/users-usage", response_model=AdminUsersAiUsageOut)
+async def list_admin_users_ai_usage(
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
+    month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+) -> AdminUsersAiUsageOut:
+    return await get_admin_users_ai_usage(db, redis, month=month)
+
+
+@router.put("/api/v2/admin/ai/users/{target_user_id}/config", response_model=UserAiConfigOut)
+async def admin_assign_user_ai_config(
+    target_user_id: int,
+    payload: LlmConfigUpdateIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> UserAiConfigOut:
+    target = await db.get(SysUser, target_user_id)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标用户不存在")
+    await save_user_llm_config(redis, target_user_id, payload)
+    return await get_user_ai_config_out(redis, target_user_id)
+
+
+@router.delete("/api/v2/admin/ai/users/{target_user_id}/config", response_model=UserAiConfigOut)
+async def admin_clear_user_ai_config(
+    target_user_id: int,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> UserAiConfigOut:
+    target = await db.get(SysUser, target_user_id)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标用户不存在")
+    await delete_user_llm_config(redis, target_user_id)
+    return await get_user_ai_config_out(redis, target_user_id)
+
+
+@router.post("/api/v2/admin/ai/users/{target_user_id}/models", response_model=LlmModelsOut)
+async def admin_list_user_ai_models(
+    target_user_id: int,
+    payload: LlmModelsIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> LlmModelsOut:
+    saved = await get_user_personal_llm_config(redis, target_user_id)
+    effective = LlmRuntimeConfig(
+        base_url=normalize_base_url(payload.base_url)
+        if payload.base_url
+        else (saved.base_url if saved else ""),
+        api_key=payload.api_key.strip()
+        if payload.api_key and payload.api_key.strip()
+        else (saved.api_key if saved else ""),
+        model="",
+    )
+    return await fetch_upstream_models(effective)
 
 
 @router.get("/api/v2/admin/ai/config", response_model=LlmConfigOut)
@@ -68,19 +245,25 @@ async def test_ai_config(
     effective = LlmRuntimeConfig(
         base_url=normalize_base_url(payload.base_url) if payload.base_url else saved.base_url,
         model=payload.model.strip() if payload.model else saved.model,
+        api_mode=payload.api_mode or saved.api_mode,
         api_key=payload.api_key.strip() if payload.api_key and payload.api_key.strip() else saved.api_key,
     )
     return await test_llm_connection(effective)
 
 
+# ─────────────────────────────────────────────────────────────
+# 站点 AI 业务能力（按调用用户独立鉴权、计费与限流）
+# ─────────────────────────────────────────────────────────────
+
+
 @router.get("/api/v2/sites/{site_id}/dashboard/ai-inventory", response_model=SiteInventoryOut)
 async def get_dashboard_ai_inventory(
     site_id: int,
-    _user: Annotated[SysUser, Depends(require_admin)],
+    user: Annotated[SysUser, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
     redis: Annotated[Any, Depends(get_redis)],
 ) -> SiteInventoryOut:
-    inventory = await build_site_inventory(db, redis, site_id)
+    inventory = await build_site_inventory(db, redis, site_id, user.id)
     if inventory is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="站点不存在")
     return inventory
@@ -90,12 +273,12 @@ async def get_dashboard_ai_inventory(
 async def compose_site_dashboard(
     site_id: int,
     payload: AiComposeIn,
-    _user: Annotated[SysUser, Depends(require_admin)],
+    user: Annotated[SysUser, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
     redis: Annotated[Any, Depends(get_redis)],
 ) -> AiComposeOut:
     try:
-        return await compose_dashboard(db, redis, site_id, payload)
+        return await compose_dashboard(db, redis, site_id, user.id, payload)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
@@ -108,12 +291,12 @@ async def compose_site_dashboard(
 async def analytics_ai_query(
     site_id: int,
     payload: AnalyticsAiQueryIn,
-    _user: Annotated[SysUser, Depends(get_current_user)],
+    user: Annotated[SysUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     redis: Annotated[Any, Depends(get_redis)],
 ) -> AnalyticsAiQueryOut:
     try:
-        return await ai_query_analytics(db, redis, site_id, payload)
+        return await ai_query_analytics(db, redis, site_id, user.id, payload)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
@@ -126,12 +309,12 @@ async def analytics_ai_query(
 async def analytics_ai_diagnose(
     site_id: int,
     payload: AnalyticsAiDiagnoseIn,
-    _user: Annotated[SysUser, Depends(get_current_user)],
+    user: Annotated[SysUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     redis: Annotated[Any, Depends(get_redis)],
 ) -> AnalyticsAiDiagnoseOut:
     try:
-        return await ai_diagnose_analytics(db, redis, site_id, payload)
+        return await ai_diagnose_analytics(db, redis, site_id, user.id, payload)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
@@ -144,12 +327,12 @@ async def analytics_ai_diagnose(
 async def analytics_ai_report(
     site_id: int,
     payload: AnalyticsAiReportIn,
-    _user: Annotated[SysUser, Depends(get_current_user)],
+    user: Annotated[SysUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     redis: Annotated[Any, Depends(get_redis)],
 ) -> AnalyticsAiReportOut:
     try:
-        return await ai_generate_analytics_report(db, redis, site_id, payload)
+        return await ai_generate_analytics_report(db, redis, site_id, user.id, payload)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:

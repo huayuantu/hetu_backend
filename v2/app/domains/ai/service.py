@@ -3,7 +3,8 @@
 import json
 import re
 import time
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, Field
@@ -12,9 +13,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.domains.realtime.hub import read_snapshot
-from app.models.existing import ScadaModule, ScadaRule, ScadaSite, ScadaVariable
+from app.models.existing import ScadaModule, ScadaRule, ScadaSite, ScadaVariable, SysUser
 
 AI_CONFIG_REDIS_KEY = "hetu:v2:ai:config"
+AI_POLICY_REDIS_KEY = "hetu:v2:ai:policy"
+AI_USER_CONFIG_PREFIX = "hetu:v2:ai:user"
+AI_USAGE_PREFIX = "hetu:v2:ai:usage"
+AI_USAGE_MAX_LOGS = 300
+
+ApiMode = Literal["chat_completions", "responses"]
+ConfigSource = Literal["personal", "platform", "unconfigured"]
+
+SCENE_LABELS: dict[str, str] = {
+    "dashboard_compose": "运营总览编排",
+    "analytics_query": "自然语言查数",
+    "analytics_diagnose": "曲线工艺解读",
+    "analytics_report": "巡检 Summary",
+}
 
 PRESET_INSTRUCTIONS: dict[str, str] = {
     "compliance": (
@@ -36,25 +51,35 @@ class LlmRuntimeConfig(BaseModel):
     base_url: str = "https://api.deepseek.com/v1"
     api_key: str = ""
     model: str = "deepseek-chat"
+    api_mode: ApiMode = "chat_completions"
 
 
 class LlmConfigOut(BaseModel):
     base_url: str
     model: str
+    api_mode: ApiMode = "chat_completions"
     has_api_key: bool
     api_key_masked: str
     configured: bool
 
 
+class UserAiConfigOut(LlmConfigOut):
+    source: ConfigSource = "unconfigured"
+    allow_fallback: bool = False
+    daily_limit: int = 100
+
+
 class LlmConfigUpdateIn(BaseModel):
     base_url: str = Field(..., min_length=1, max_length=255)
     model: str = Field(..., min_length=1, max_length=128)
+    api_mode: ApiMode = "chat_completions"
     api_key: str | None = Field(default=None, max_length=512)
 
 
 class LlmTestIn(BaseModel):
     base_url: str | None = None
     model: str | None = None
+    api_mode: ApiMode | None = None
     api_key: str | None = None
 
 
@@ -62,8 +87,105 @@ class LlmTestOut(BaseModel):
     ok: bool
     latency_ms: int | None = None
     model: str = ""
+    api_mode: ApiMode = "chat_completions"
     reply: str = ""
     error: str = ""
+
+
+class LlmModelsIn(BaseModel):
+    base_url: str | None = None
+    api_key: str | None = None
+
+
+class LlmModelsOut(BaseModel):
+    ok: bool
+    models: list[str] = Field(default_factory=list)
+    error: str = ""
+
+
+class AiPolicyOut(BaseModel):
+    allow_fallback: bool = False
+    daily_limit: int = 100
+    platform_configured: bool = False
+    platform_model: str = ""
+
+
+class AiPolicyUpdateIn(BaseModel):
+    allow_fallback: bool = False
+    daily_limit: int = Field(default=100, ge=0, le=10000)
+
+
+class AiUsageLogItem(BaseModel):
+    ts: str
+    month: str
+    site_id: int | None = None
+    site_name: str = ""
+    scene: str
+    scene_label: str = ""
+    model: str = ""
+    api_mode: ApiMode = "chat_completions"
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    latency_ms: int = 0
+    ok: bool = True
+    error: str = ""
+
+
+class AiSceneUsageOut(BaseModel):
+    scene: str
+    label: str
+    calls: int = 0
+    total_tokens: int = 0
+
+
+class UserAiUsageOut(BaseModel):
+    month: str
+    calls: int = 0
+    success_calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    today_calls: int = 0
+    daily_limit: int = 100
+    by_scene: list[AiSceneUsageOut] = Field(default_factory=list)
+    recent_logs: list[AiUsageLogItem] = Field(default_factory=list)
+
+
+class AdminUserAiRowOut(BaseModel):
+    user_id: int
+    username: str
+    nickname: str
+    status: int
+    source: ConfigSource
+    base_url: str = ""
+    model: str = ""
+    api_mode: ApiMode = "chat_completions"
+    api_key_masked: str = ""
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    today_calls: int = 0
+    last_used_at: str = ""
+
+
+class AdminUsersAiUsageOut(BaseModel):
+    month: str
+    policy: AiPolicyOut
+    total_users: int
+    configured_users: int
+    total_calls: int
+    total_tokens: int
+    users: list[AdminUserAiRowOut] = Field(default_factory=list)
+
+
+class LlmCallResult(BaseModel):
+    content: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    latency_ms: int = 0
 
 
 class InventoryAlertPoint(BaseModel):
@@ -140,7 +262,32 @@ def normalize_base_url(url: str) -> str:
     return url.strip().rstrip("/")
 
 
+def _normalize_api_mode(raw: Any) -> ApiMode:
+    return "responses" if str(raw or "").strip().lower() == "responses" else "chat_completions"
+
+
+def _user_config_key(user_id: int) -> str:
+    return f"{AI_USER_CONFIG_PREFIX}:{user_id}:config"
+
+
+def _user_logs_key(user_id: int) -> str:
+    return f"{AI_USAGE_PREFIX}:{user_id}:logs"
+
+
+def _user_daily_key(user_id: int, day: str) -> str:
+    return f"{AI_USAGE_PREFIX}:{user_id}:daily:{day}"
+
+
+def _today_str() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%d")
+
+
+def _month_str() -> str:
+    return datetime.now(UTC).strftime("%Y-%m")
+
+
 async def get_llm_config(redis: Any) -> LlmRuntimeConfig:
+    """获取平台级兜底 LLM 配置（仅在管理员开启 allow_fallback 时作为兜底）。"""
     raw = await redis.get(AI_CONFIG_REDIS_KEY)
     if raw:
         try:
@@ -150,6 +297,7 @@ async def get_llm_config(redis: Any) -> LlmRuntimeConfig:
                 base_url=normalize_base_url(str(data.get("base_url") or settings.llm_base_url)),
                 api_key=str(data.get("api_key") or settings.llm_api_key),
                 model=str(data.get("model") or settings.llm_model),
+                api_mode=_normalize_api_mode(data.get("api_mode")),
             )
         except (ValueError, TypeError):
             pass
@@ -157,6 +305,7 @@ async def get_llm_config(redis: Any) -> LlmRuntimeConfig:
         base_url=normalize_base_url(settings.llm_base_url),
         api_key=settings.llm_api_key.strip(),
         model=settings.llm_model.strip() or "deepseek-chat",
+        api_mode="chat_completions",
     )
 
 
@@ -169,9 +318,113 @@ async def save_llm_config(redis: Any, payload: LlmConfigUpdateIn) -> LlmRuntimeC
         base_url=normalize_base_url(payload.base_url),
         api_key=next_key,
         model=payload.model.strip(),
+        api_mode=_normalize_api_mode(payload.api_mode),
     )
     await redis.set(AI_CONFIG_REDIS_KEY, updated.model_dump_json())
     return updated
+
+
+async def get_ai_policy(redis: Any) -> AiPolicyOut:
+    allow_fallback = False
+    daily_limit = 100
+    raw = await redis.get(AI_POLICY_REDIS_KEY)
+    if raw:
+        try:
+            text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+            data = json.loads(text)
+            allow_fallback = bool(data.get("allow_fallback", False))
+            raw_limit = data.get("daily_limit", 100)
+            if isinstance(raw_limit, int) and 0 <= raw_limit <= 10000:
+                daily_limit = raw_limit
+        except (ValueError, TypeError):
+            pass
+    platform_cfg = await get_llm_config(redis)
+    platform_ok = bool(platform_cfg.base_url and platform_cfg.model and platform_cfg.api_key.strip())
+    return AiPolicyOut(
+        allow_fallback=allow_fallback,
+        daily_limit=daily_limit,
+        platform_configured=platform_ok,
+        platform_model=platform_cfg.model if platform_ok else "",
+    )
+
+
+async def save_ai_policy(redis: Any, payload: AiPolicyUpdateIn) -> AiPolicyOut:
+    await redis.set(
+        AI_POLICY_REDIS_KEY,
+        json.dumps(
+            {
+                "allow_fallback": bool(payload.allow_fallback),
+                "daily_limit": int(payload.daily_limit),
+            }
+        ),
+    )
+    return await get_ai_policy(redis)
+
+
+async def get_user_personal_llm_config(redis: Any, user_id: int) -> LlmRuntimeConfig | None:
+    raw = await redis.get(_user_config_key(user_id))
+    if not raw:
+        return None
+    try:
+        text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+        data = json.loads(text)
+        return LlmRuntimeConfig(
+            base_url=normalize_base_url(str(data.get("base_url") or "")),
+            api_key=str(data.get("api_key") or "").strip(),
+            model=str(data.get("model") or "").strip(),
+            api_mode=_normalize_api_mode(data.get("api_mode")),
+        )
+    except (ValueError, TypeError):
+        return None
+
+
+async def save_user_llm_config(
+    redis: Any,
+    user_id: int,
+    payload: LlmConfigUpdateIn,
+) -> LlmRuntimeConfig:
+    existing = await get_user_personal_llm_config(redis, user_id)
+    next_key = existing.api_key if existing else ""
+    if payload.api_key is not None and payload.api_key.strip():
+        next_key = payload.api_key.strip()
+    updated = LlmRuntimeConfig(
+        base_url=normalize_base_url(payload.base_url),
+        api_key=next_key,
+        model=payload.model.strip(),
+        api_mode=_normalize_api_mode(payload.api_mode),
+    )
+    await redis.set(_user_config_key(user_id), updated.model_dump_json())
+    return updated
+
+
+async def delete_user_llm_config(redis: Any, user_id: int) -> None:
+    await redis.delete(_user_config_key(user_id))
+
+
+async def resolve_user_llm_config(
+    redis: Any,
+    user_id: int,
+) -> tuple[LlmRuntimeConfig, ConfigSource, AiPolicyOut]:
+    policy = await get_ai_policy(redis)
+    personal = await get_user_personal_llm_config(redis, user_id)
+    if personal and personal.base_url and personal.model and personal.api_key:
+        return personal, "personal", policy
+    if policy.allow_fallback:
+        platform_cfg = await get_llm_config(redis)
+        if platform_cfg.base_url and platform_cfg.model and platform_cfg.api_key:
+            return platform_cfg, "platform", policy
+    if personal:
+        return personal, "unconfigured", policy
+    return (
+        LlmRuntimeConfig(
+            base_url="https://api.deepseek.com/v1",
+            api_key="",
+            model="deepseek-chat",
+            api_mode="chat_completions",
+        ),
+        "unconfigured",
+        policy,
+    )
 
 
 def to_config_out(cfg: LlmRuntimeConfig) -> LlmConfigOut:
@@ -179,49 +432,384 @@ def to_config_out(cfg: LlmRuntimeConfig) -> LlmConfigOut:
     return LlmConfigOut(
         base_url=cfg.base_url,
         model=cfg.model,
+        api_mode=cfg.api_mode,
         has_api_key=has_key,
         api_key_masked=mask_api_key(cfg.api_key),
         configured=bool(cfg.base_url and cfg.model and has_key),
     )
 
 
-async def test_llm_connection(cfg: LlmRuntimeConfig) -> LlmTestOut:
-    if not cfg.base_url or not cfg.model or not cfg.api_key:
-        return LlmTestOut(ok=False, model=cfg.model, error="请先配置完整的 Base URL、Model 与 API Key")
+async def get_user_ai_config_out(redis: Any, user_id: int) -> UserAiConfigOut:
+    cfg, source, policy = await resolve_user_llm_config(redis, user_id)
+    personal = await get_user_personal_llm_config(redis, user_id)
+    display_cfg = personal if personal is not None else cfg
+    has_key = bool(display_cfg.api_key.strip()) if personal is not None else (source == "platform")
+    return UserAiConfigOut(
+        base_url=display_cfg.base_url,
+        model=display_cfg.model,
+        api_mode=display_cfg.api_mode,
+        has_api_key=has_key,
+        api_key_masked=mask_api_key(personal.api_key) if personal and personal.api_key else "",
+        configured=source in {"personal", "platform"},
+        source=source,
+        allow_fallback=policy.allow_fallback,
+        daily_limit=policy.daily_limit,
+    )
 
-    endpoint = f"{normalize_base_url(cfg.base_url)}/chat/completions"
+
+def _extract_responses_text(body: dict[str, Any]) -> str:
+    direct = body.get("output_text")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    parts: list[str] = []
+    output = body.get("output")
+    if isinstance(output, list):
+        for item in output:
+            if not isinstance(item, dict):
+                continue
+            content = item.get("content")
+            if isinstance(content, list):
+                for seg in content:
+                    if isinstance(seg, dict):
+                        txt = seg.get("text")
+                        if isinstance(txt, str) and txt:
+                            parts.append(txt)
+            elif isinstance(content, str) and content:
+                parts.append(content)
+    return "\n".join(parts).strip()
+
+
+def _extract_usage_tokens(body: dict[str, Any]) -> tuple[int, int, int]:
+    usage = body.get("usage")
+    if not isinstance(usage, dict):
+        return 0, 0, 0
+    prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+    completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+    total_tokens = int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
+    return max(0, prompt_tokens), max(0, completion_tokens), max(0, total_tokens)
+
+
+async def _invoke_llm(
+    cfg: LlmRuntimeConfig,
+    messages: list[dict[str, str]],
+    *,
+    temperature: float = 0.2,
+    json_mode: bool = True,
+    max_tokens: int | None = None,
+    timeout: float = 45.0,
+) -> LlmCallResult:
+    base = normalize_base_url(cfg.base_url)
+    headers = {
+        "Authorization": f"Bearer {cfg.api_key}",
+        "Content-Type": "application/json",
+    }
     start = time.perf_counter()
+
+    if cfg.api_mode == "responses":
+        endpoint = f"{base}/responses"
+        system_parts = [m["content"] for m in messages if m.get("role") == "system" and m.get("content")]
+        input_items = [
+            {"role": m["role"], "content": m["content"]}
+            for m in messages
+            if m.get("role") != "system"
+        ]
+        req_body: dict[str, Any] = {
+            "model": cfg.model,
+            "input": input_items,
+            "temperature": temperature,
+        }
+        if system_parts:
+            req_body["instructions"] = "\n\n".join(system_parts)
+        if max_tokens is not None:
+            req_body["max_output_tokens"] = max_tokens
+        if json_mode:
+            req_body["text"] = {"format": {"type": "json_object"}}
+    else:
+        endpoint = f"{base}/chat/completions"
+        req_body = {
+            "model": cfg.model,
+            "messages": messages,
+            "temperature": temperature,
+        }
+        if max_tokens is not None:
+            req_body["max_tokens"] = max_tokens
+        if json_mode:
+            req_body["response_format"] = {"type": "json_object"}
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        resp = await client.post(endpoint, headers=headers, json=req_body)
+
+    latency_ms = max(1, int((time.perf_counter() - start) * 1000))
+    if resp.status_code >= 400:
+        raise RuntimeError(f"LLM 请求失败 (HTTP {resp.status_code}): {resp.text[:240]}")
+
+    body = resp.json()
+    if cfg.api_mode == "responses":
+        content = _extract_responses_text(body)
+    else:
+        content = str(body.get("choices", [{}])[0].get("message", {}).get("content", "")).strip()
+    in_tok, out_tok, tot_tok = _extract_usage_tokens(body)
+    return LlmCallResult(
+        content=content,
+        prompt_tokens=in_tok,
+        completion_tokens=out_tok,
+        total_tokens=tot_tok,
+        latency_ms=latency_ms,
+    )
+
+
+async def fetch_upstream_models(cfg: LlmRuntimeConfig) -> LlmModelsOut:
+    base = normalize_base_url(cfg.base_url)
+    if not base:
+        return LlmModelsOut(ok=False, error="请先填写 API Base URL")
+    endpoint = f"{base}/models"
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if cfg.api_key.strip():
+        headers["Authorization"] = f"Bearer {cfg.api_key.strip()}"
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(
-                endpoint,
-                headers={
-                    "Authorization": f"Bearer {cfg.api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": cfg.model,
-                    "messages": [{"role": "user", "content": "请只回复 OK"}],
-                    "max_tokens": 16,
-                    "temperature": 0,
-                },
-            )
-        elapsed_ms = max(1, int((time.perf_counter() - start) * 1000))
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(endpoint, headers=headers)
         if resp.status_code >= 400:
-            detail = resp.text[:240]
-            return LlmTestOut(
+            return LlmModelsOut(
                 ok=False,
-                latency_ms=elapsed_ms,
-                model=cfg.model,
-                error=f"HTTP {resp.status_code}: {detail}",
+                error=f"上游 /models 返回 HTTP {resp.status_code}: {resp.text[:200]}",
             )
         body = resp.json()
-        content = str(
-            body.get("choices", [{}])[0].get("message", {}).get("content", "")
-        ).strip()
-        return LlmTestOut(ok=True, latency_ms=elapsed_ms, model=cfg.model, reply=content or "OK")
+        raw_items = body.get("data") if isinstance(body, dict) else body
+        models: list[str] = []
+        if isinstance(raw_items, list):
+            seen: set[str] = set()
+            for item in raw_items:
+                mid = item.get("id") if isinstance(item, dict) else (item if isinstance(item, str) else None)
+                if isinstance(mid, str) and mid.strip() and mid.strip() not in seen:
+                    seen.add(mid.strip())
+                    models.append(mid.strip())
+        models.sort()
+        if not models:
+            return LlmModelsOut(ok=False, error="上游接口未返回可用模型列表，请手动填写模型名称")
+        return LlmModelsOut(ok=True, models=models)
     except Exception as exc:  # noqa: BLE001
-        return LlmTestOut(ok=False, model=cfg.model, error=str(exc))
+        return LlmModelsOut(ok=False, error=str(exc))
+
+
+async def test_llm_connection(cfg: LlmRuntimeConfig) -> LlmTestOut:
+    if not cfg.base_url or not cfg.model or not cfg.api_key:
+        return LlmTestOut(
+            ok=False,
+            model=cfg.model,
+            api_mode=cfg.api_mode,
+            error="请先配置完整的 Base URL、Model 与 API Key",
+        )
+    try:
+        res = await _invoke_llm(
+            cfg,
+            [{"role": "user", "content": "请只回复 OK"}],
+            temperature=0,
+            json_mode=False,
+            max_tokens=16,
+            timeout=20.0,
+        )
+        return LlmTestOut(
+            ok=True,
+            latency_ms=res.latency_ms,
+            model=cfg.model,
+            api_mode=cfg.api_mode,
+            reply=res.content or "OK",
+        )
+    except Exception as exc:  # noqa: BLE001
+        return LlmTestOut(
+            ok=False,
+            model=cfg.model,
+            api_mode=cfg.api_mode,
+            error=str(exc),
+        )
+
+
+async def _get_today_calls(redis: Any, user_id: int) -> int:
+    raw = await redis.get(_user_daily_key(user_id, _today_str()))
+    if not raw:
+        return 0
+    try:
+        return int(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+    except (ValueError, TypeError):
+        return 0
+
+
+async def _require_user_llm_ready(
+    redis: Any,
+    user_id: int,
+) -> LlmRuntimeConfig:
+    cfg, source, policy = await resolve_user_llm_config(redis, user_id)
+    if source == "unconfigured" or not cfg.api_key or not cfg.base_url or not cfg.model:
+        raise ValueError(
+            "你尚未配置个人 AI 接口，请前往「系统设置 → 我的 AI 配置与用量」填写个人 OpenAI 兼容 API Key"
+        )
+    if policy.daily_limit > 0:
+        today_calls = await _get_today_calls(redis, user_id)
+        if today_calls >= policy.daily_limit:
+            raise ValueError(
+                f"今日 AI 调用次数已达上限（{policy.daily_limit} 次），请明日再试或联系管理员调整限额"
+            )
+    return cfg
+
+
+async def _record_ai_usage(
+    redis: Any,
+    *,
+    user_id: int,
+    site_id: int | None,
+    site_name: str,
+    scene: str,
+    cfg: LlmRuntimeConfig,
+    result: LlmCallResult | None,
+    ok: bool,
+    error: str = "",
+) -> None:
+    now = datetime.now(UTC)
+    item = AiUsageLogItem(
+        ts=now.isoformat(),
+        month=now.strftime("%Y-%m"),
+        site_id=site_id,
+        site_name=site_name,
+        scene=scene,
+        scene_label=SCENE_LABELS.get(scene, scene),
+        model=cfg.model,
+        api_mode=cfg.api_mode,
+        prompt_tokens=result.prompt_tokens if result else 0,
+        completion_tokens=result.completion_tokens if result else 0,
+        total_tokens=result.total_tokens if result else 0,
+        latency_ms=result.latency_ms if result else 0,
+        ok=ok,
+        error=error[:160] if error else "",
+    )
+    logs_key = _user_logs_key(user_id)
+    await redis.lpush(logs_key, item.model_dump_json())
+    await redis.ltrim(logs_key, 0, AI_USAGE_MAX_LOGS - 1)
+    daily_key = _user_daily_key(user_id, now.strftime("%Y-%m-%d"))
+    await redis.incr(daily_key)
+    await redis.expire(daily_key, 86400 * 3)
+
+
+async def _read_user_usage_logs(redis: Any, user_id: int) -> list[AiUsageLogItem]:
+    raw_items = await redis.lrange(_user_logs_key(user_id), 0, AI_USAGE_MAX_LOGS - 1)
+    logs: list[AiUsageLogItem] = []
+    for raw in raw_items or []:
+        try:
+            text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+            logs.append(AiUsageLogItem.model_validate_json(text))
+        except Exception:  # noqa: BLE001
+            continue
+    return logs
+
+
+async def get_user_ai_usage(
+    redis: Any,
+    user_id: int,
+    month: str | None = None,
+) -> UserAiUsageOut:
+    target_month = (month or _month_str()).strip()
+    policy = await get_ai_policy(redis)
+    today_calls = await _get_today_calls(redis, user_id)
+    logs = await _read_user_usage_logs(redis, user_id)
+    month_logs = [log for log in logs if log.month == target_month]
+
+    scene_map: dict[str, AiSceneUsageOut] = {}
+    calls = len(month_logs)
+    success_calls = 0
+    prompt_tokens = 0
+    completion_tokens = 0
+    total_tokens = 0
+
+    for log in month_logs:
+        if log.ok:
+            success_calls += 1
+        prompt_tokens += log.prompt_tokens
+        completion_tokens += log.completion_tokens
+        total_tokens += log.total_tokens
+        bucket = scene_map.get(log.scene)
+        if bucket is None:
+            bucket = AiSceneUsageOut(
+                scene=log.scene,
+                label=SCENE_LABELS.get(log.scene, log.scene),
+            )
+            scene_map[log.scene] = bucket
+        bucket.calls += 1
+        bucket.total_tokens += log.total_tokens
+
+    by_scene = sorted(scene_map.values(), key=lambda x: (-x.calls, -x.total_tokens))
+    return UserAiUsageOut(
+        month=target_month,
+        calls=calls,
+        success_calls=success_calls,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=total_tokens,
+        today_calls=today_calls,
+        daily_limit=policy.daily_limit,
+        by_scene=by_scene,
+        recent_logs=month_logs[:30],
+    )
+
+
+async def get_admin_users_ai_usage(
+    db: AsyncSession,
+    redis: Any,
+    month: str | None = None,
+) -> AdminUsersAiUsageOut:
+    target_month = (month or _month_str()).strip()
+    policy = await get_ai_policy(redis)
+    users = list((await db.execute(select(SysUser).order_by(SysUser.id))).scalars().all())
+
+    rows: list[AdminUserAiRowOut] = []
+    configured_users = 0
+    total_calls = 0
+    total_tokens = 0
+
+    for u in users:
+        cfg, source, _ = await resolve_user_llm_config(redis, u.id)
+        personal = await get_user_personal_llm_config(redis, u.id)
+        if source == "personal":
+            configured_users += 1
+        logs = await _read_user_usage_logs(redis, u.id)
+        month_logs = [log for log in logs if log.month == target_month]
+        u_calls = len(month_logs)
+        u_in = sum(log.prompt_tokens for log in month_logs)
+        u_out = sum(log.completion_tokens for log in month_logs)
+        u_tot = sum(log.total_tokens for log in month_logs)
+        today_calls = await _get_today_calls(redis, u.id)
+        last_used = logs[0].ts if logs else ""
+        total_calls += u_calls
+        total_tokens += u_tot
+
+        rows.append(
+            AdminUserAiRowOut(
+                user_id=u.id,
+                username=u.username,
+                nickname=u.nickname or u.username,
+                status=u.status,
+                source=source,
+                base_url=personal.base_url if personal else (cfg.base_url if source == "platform" else ""),
+                model=personal.model if personal else (cfg.model if source == "platform" else ""),
+                api_mode=personal.api_mode if personal else cfg.api_mode,
+                api_key_masked=mask_api_key(personal.api_key) if personal and personal.api_key else "",
+                calls=u_calls,
+                prompt_tokens=u_in,
+                completion_tokens=u_out,
+                total_tokens=u_tot,
+                today_calls=today_calls,
+                last_used_at=last_used,
+            )
+        )
+
+    return AdminUsersAiUsageOut(
+        month=target_month,
+        policy=policy,
+        total_users=len(rows),
+        configured_users=configured_users,
+        total_calls=total_calls,
+        total_tokens=total_tokens,
+        users=rows,
+    )
 
 
 async def _load_site_context(
@@ -274,6 +862,7 @@ async def build_site_inventory(
     db: AsyncSession,
     redis: Any,
     site_id: int,
+    user_id: int,
 ) -> SiteInventoryOut | None:
     site, variables, rules, live_values = await _load_site_context(db, redis, site_id)
     if site is None:
@@ -302,8 +891,7 @@ async def build_site_inventory(
             )
         )
 
-    cfg = await get_llm_config(redis)
-    cfg_out = to_config_out(cfg)
+    cfg, source, _ = await resolve_user_llm_config(redis, user_id)
     return SiteInventoryOut(
         site_id=site.id,
         site_name=site.name,
@@ -314,8 +902,8 @@ async def build_site_inventory(
         live_point_count=len(live_values),
         alert_rule_count=len(alert_points),
         alert_points=alert_points[:20],
-        llm_configured=cfg_out.configured,
-        llm_model=cfg_out.model,
+        llm_configured=source in {"personal", "platform"},
+        llm_model=cfg.model if source in {"personal", "platform"} else "",
     )
 
 
@@ -378,11 +966,10 @@ async def compose_dashboard(
     db: AsyncSession,
     redis: Any,
     site_id: int,
+    user_id: int,
     payload: AiComposeIn,
 ) -> AiComposeOut:
-    cfg = await get_llm_config(redis)
-    if not cfg.api_key or not cfg.base_url or not cfg.model:
-        raise ValueError("AI 助手尚未配置 API Key，请先在「系统设置 → AI 助手配置」中完成配置")
+    cfg = await _require_user_llm_ready(redis, user_id)
 
     site, variables, rules, live_values = await _load_site_context(db, redis, site_id)
     if site is None:
@@ -449,29 +1036,16 @@ async def compose_dashboard(
         messages.append({"role": msg.role, "content": msg.content})
     messages.append({"role": "user", "content": user_intent})
 
-    endpoint = f"{normalize_base_url(cfg.base_url)}/chat/completions"
-    async with httpx.AsyncClient(timeout=45.0) as client:
-        resp = await client.post(
-            endpoint,
-            headers={
-                "Authorization": f"Bearer {cfg.api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": cfg.model,
-                "messages": messages,
-                "temperature": 0.2,
-                "response_format": {"type": "json_object"},
-            },
-        )
-    if resp.status_code >= 400:
-        raise RuntimeError(f"LLM 请求失败 (HTTP {resp.status_code}): {resp.text[:240]}")
-
-    body = resp.json()
-    raw_content = str(
-        body.get("choices", [{}])[0].get("message", {}).get("content", "")
+    parsed = await _call_llm_json(
+        redis=redis,
+        user_id=user_id,
+        site_id=site.id,
+        site_name=site.name,
+        scene="dashboard_compose",
+        cfg=cfg,
+        messages=messages,
+        timeout=45.0,
     )
-    parsed = _extract_json_object(raw_content)
 
     raw_cards = parsed.get("cards")
     if not isinstance(raw_cards, list):
@@ -570,6 +1144,7 @@ class AnalyticsAiReportIn(BaseModel):
     template: str = Field(default="shift", pattern="^(shift|weekly|incident)$")
     format: str = Field(default="wechat", pattern="^(wechat|markdown)$")
     sections: AnalyticsReportSectionsIn = Field(default_factory=AnalyticsReportSectionsIn)
+    focus_prompt: str = Field(default="", max_length=600)
     range_label: str = Field(default="近 24h", max_length=120)
     step_label: str = Field(default="5m", max_length=32)
     series_facts: list[AnalyticsSeriesFactIn] = Field(default_factory=list)
@@ -581,30 +1156,50 @@ class AnalyticsAiReportOut(BaseModel):
 
 
 async def _call_llm_json(
+    *,
+    redis: Any,
+    user_id: int,
+    site_id: int | None,
+    site_name: str,
+    scene: str,
     cfg: LlmRuntimeConfig,
     messages: list[dict[str, str]],
     timeout: float = 40.0,
 ) -> dict[str, Any]:
-    endpoint = f"{normalize_base_url(cfg.base_url)}/chat/completions"
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.post(
-            endpoint,
-            headers={
-                "Authorization": f"Bearer {cfg.api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": cfg.model,
-                "messages": messages,
-                "temperature": 0.2,
-                "response_format": {"type": "json_object"},
-            },
+    result: LlmCallResult | None = None
+    try:
+        result = await _invoke_llm(
+            cfg,
+            messages,
+            temperature=0.2,
+            json_mode=True,
+            timeout=timeout,
         )
-    if resp.status_code >= 400:
-        raise RuntimeError(f"LLM 请求失败 (HTTP {resp.status_code}): {resp.text[:240]}")
-    body = resp.json()
-    raw_content = str(body.get("choices", [{}])[0].get("message", {}).get("content", ""))
-    return _extract_json_object(raw_content)
+        parsed = _extract_json_object(result.content)
+        await _record_ai_usage(
+            redis,
+            user_id=user_id,
+            site_id=site_id,
+            site_name=site_name,
+            scene=scene,
+            cfg=cfg,
+            result=result,
+            ok=True,
+        )
+        return parsed
+    except Exception as exc:  # noqa: BLE001
+        await _record_ai_usage(
+            redis,
+            user_id=user_id,
+            site_id=site_id,
+            site_name=site_name,
+            scene=scene,
+            cfg=cfg,
+            result=result,
+            ok=False,
+            error=str(exc),
+        )
+        raise
 
 
 def _extract_var_unit(var: ScadaVariable) -> str:
@@ -617,11 +1212,10 @@ async def ai_query_analytics(
     db: AsyncSession,
     redis: Any,
     site_id: int,
+    user_id: int,
     payload: AnalyticsAiQueryIn,
 ) -> AnalyticsAiQueryOut:
-    cfg = await get_llm_config(redis)
-    if not cfg.api_key or not cfg.base_url or not cfg.model:
-        raise ValueError("AI 助手尚未配置 API Key，请先在「系统设置 → AI 助手配置」中完成配置")
+    cfg = await _require_user_llm_ready(redis, user_id)
 
     site, variables, rules, _ = await _load_site_context(db, redis, site_id)
     if site is None:
@@ -657,8 +1251,13 @@ async def ai_query_analytics(
         ensure_ascii=False,
     )
     parsed = await _call_llm_json(
-        cfg,
-        [
+        redis=redis,
+        user_id=user_id,
+        site_id=site.id,
+        site_name=site.name,
+        scene="analytics_query",
+        cfg=cfg,
+        messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"站点点位清单：\n{context_json}\n\n用户需求：{payload.prompt.strip()}"},
         ],
@@ -704,11 +1303,10 @@ async def ai_diagnose_analytics(
     db: AsyncSession,
     redis: Any,
     site_id: int,
+    user_id: int,
     payload: AnalyticsAiDiagnoseIn,
 ) -> AnalyticsAiDiagnoseOut:
-    cfg = await get_llm_config(redis)
-    if not cfg.api_key or not cfg.base_url or not cfg.model:
-        raise ValueError("AI 助手尚未配置 API Key，请先在「系统设置 → AI 助手配置」中完成配置")
+    cfg = await _require_user_llm_ready(redis, user_id)
 
     site, _, rules, _ = await _load_site_context(db, redis, site_id)
     if site is None:
@@ -753,7 +1351,15 @@ async def ai_diagnose_analytics(
     )
     messages.append({"role": "user", "content": user_q})
 
-    parsed = await _call_llm_json(cfg, messages)
+    parsed = await _call_llm_json(
+        redis=redis,
+        user_id=user_id,
+        site_id=site.id,
+        site_name=site.name,
+        scene="analytics_diagnose",
+        cfg=cfg,
+        messages=messages,
+    )
     summary = str(parsed.get("summary") or "已完成当前时段曲线诊断。").strip()
     findings = [str(x).strip() for x in parsed.get("findings", []) if str(x).strip()][:5] if isinstance(parsed.get("findings"), list) else []
     suggestions = [str(x).strip() for x in parsed.get("suggestions", []) if str(x).strip()][:5] if isinstance(parsed.get("suggestions"), list) else []
@@ -764,11 +1370,10 @@ async def ai_generate_analytics_report(
     db: AsyncSession,
     redis: Any,
     site_id: int,
+    user_id: int,
     payload: AnalyticsAiReportIn,
 ) -> AnalyticsAiReportOut:
-    cfg = await get_llm_config(redis)
-    if not cfg.api_key or not cfg.base_url or not cfg.model:
-        raise ValueError("AI 助手尚未配置 API Key，请先在「系统设置 → AI 助手配置」中完成配置")
+    cfg = await _require_user_llm_ready(redis, user_id)
 
     site, _, _, _ = await _load_site_context(db, redis, site_id)
     if site is None:
@@ -782,13 +1387,18 @@ async def ai_generate_analytics_report(
         if payload.format == "wechat"
         else "输出排版清晰的正式 Markdown 文档。"
     )
+    focus_clause = (
+        f"\n4. 用户的固定总结关注口径：{payload.focus_prompt.strip()}，请紧扣该口径提炼重点结论。"
+        if payload.focus_prompt.strip()
+        else ""
+    )
     system_prompt = (
         f"你是养殖尾水处理厂运行简报撰写助手。请根据提供的实测统计数据生成【{tpl_labels.get(payload.template, '运行简报')}】。\n"
         f"{fmt_instruction}\n"
         "严格规则：\n"
         "1. 报告中出现的所有数值必须 100% 原样取自输入的 series_facts 与 ledger_summary，绝对禁止估算或编造任何数值。\n"
         "2. 仅包含 sections 中为 true 的板块，为 false 的板块不要输出。\n"
-        '3. 必须仅输出合法 JSON：{"report": "完整报告正文"}'
+        f'3. 必须仅输出合法 JSON：{{"report": "完整报告正文"}}{focus_clause}'
     )
     fact_json = json.dumps(
         {
@@ -802,8 +1412,13 @@ async def ai_generate_analytics_report(
         ensure_ascii=False,
     )
     parsed = await _call_llm_json(
-        cfg,
-        [
+        redis=redis,
+        user_id=user_id,
+        site_id=site.id,
+        site_name=site.name,
+        scene="analytics_report",
+        cfg=cfg,
+        messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"请依据以下实测数据生成报告：\n{fact_json}"},
         ],
