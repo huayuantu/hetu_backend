@@ -15,6 +15,7 @@ from fastapi import FastAPI, Response
 from sqlalchemy import select
 
 from app.collector.drivers import DataSourceConfig, TagConfig, driver_registry
+from app.collector.faults import classify_collection_error, make_partial_failure_fault
 from app.collector.grm_client import GrmReadItem
 from app.collector.health import module_configuration_version, record_module_health
 from app.collector.rule_evaluator import (
@@ -102,17 +103,25 @@ async def poll_module_once(
             items = await reader.read_batch(names)
     except Exception as exc:
         logger.warning("Module %s poll failed: %s", target.module_number, exc)
+        fault = classify_collection_error(target.protocol, exc)
         stale_points = [
             TelemetryPoint(id=vid, v=None, ts=ts, q="stale") for vid, _ in target.variables
         ]
         await publish_points(redis, site_id=target.site_id, points=stale_points)
         await record_module_health(
-            redis, target.site_id, target.module_id, ts, 0, target.configuration_version
+            redis,
+            target.site_id,
+            target.module_id,
+            ts,
+            0,
+            target.configuration_version,
+            fault=fault,
         )
         return False, 0
 
     points: list[TelemetryPoint] = []
     metric_updates: dict[str, float] = {}
+    failed_samples: list[tuple[str, int]] = []
     for item in items:
         vid = id_by_name.get(item.name)
         if vid is None:
@@ -122,8 +131,19 @@ async def poll_module_once(
             metric_updates[item.name] = item.value
         else:
             points.append(TelemetryPoint(id=vid, v=None, ts=ts, q="bad"))
+            failed_samples.append((item.name, item.error_code))
 
     changed = await publish_points(redis, site_id=target.site_id, points=points)
+    partial_fault = None
+    total_points = len(target.variables)
+    if len(metric_updates) < total_points:
+        failed_count = total_points - len(metric_updates)
+        partial_fault = make_partial_failure_fault(
+            protocol=target.protocol,
+            failed_samples=failed_samples,
+            total_points=total_points,
+            failed_points=failed_count,
+        )
     await record_module_health(
         redis,
         target.site_id,
@@ -131,6 +151,7 @@ async def poll_module_once(
         ts,
         len(metric_updates),
         target.configuration_version,
+        fault=partial_fault,
     )
     if metric_updates:
         metrics.update_module(target.module_number, metric_updates)

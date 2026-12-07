@@ -1,10 +1,12 @@
+import json
 import logging
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from redis.exceptions import RedisError
 
+from app.collector.faults import CollectionFault, FaultCategory
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -13,6 +15,16 @@ ModuleHealthState = Literal[
     "healthy", "degraded", "failed", "stale", "waiting", "disabled", "unconfigured"
 ]
 SiteHealthState = Literal["healthy", "degraded", "failed", "waiting", "unconfigured"]
+
+
+class CollectionErrorOut(BaseModel):
+    category: FaultCategory
+    summary: str
+    suggestion: str
+    detail: str | None = None
+    protocol_code: str | None = None
+    occurred_at: int
+    consecutive_failures: int = 1
 
 
 class ModuleHealthOut(BaseModel):
@@ -24,6 +36,7 @@ class ModuleHealthOut(BaseModel):
     valid_points: int | None = None
     last_report_at: int | None = None
     last_success_at: int | None = None
+    last_error: CollectionErrorOut | None = None
 
 
 class SiteHealthOut(BaseModel):
@@ -49,8 +62,10 @@ async def record_module_health(
     timestamp: int,
     valid: int,
     configuration_version: str = "",
+    fault: CollectionFault | None = None,
 ) -> None:
-    mapping = {
+    key = module_health_key(site_id, module_id)
+    mapping: dict[str, Any] = {
         "last_report_at": timestamp,
         "valid_points": valid,
         "configuration_version": configuration_version,
@@ -58,7 +73,25 @@ async def record_module_health(
     if valid > 0:
         mapping["last_success_at"] = timestamp
     try:
-        await redis.hset(module_health_key(site_id, module_id), mapping=mapping)
+        if fault is not None:
+            prev_raw = await redis.hget(key, "consecutive_failures")
+            consecutive = (int(prev_raw) if prev_raw is not None else 0) + 1
+            error_payload = CollectionErrorOut(
+                category=fault.category,
+                summary=fault.summary,
+                suggestion=fault.suggestion,
+                detail=fault.detail,
+                protocol_code=fault.protocol_code,
+                occurred_at=timestamp,
+                consecutive_failures=consecutive,
+            )
+            mapping["consecutive_failures"] = consecutive
+            mapping["last_error"] = error_payload.model_dump_json()
+            await redis.hset(key, mapping=mapping)
+        else:
+            await redis.hset(key, mapping=mapping)
+            if valid > 0:
+                await redis.hdel(key, "last_error", "consecutive_failures")
     except RedisError:
         logger.warning("Unable to record collection health for module %s", module_id, exc_info=True)
 
@@ -103,6 +136,14 @@ def summarize_module_health(
     else:
         state = "healthy"
 
+    parsed_error: CollectionErrorOut | None = None
+    raw_error = report.get("last_error")
+    if raw_error and state in ("failed", "degraded", "stale"):
+        try:
+            parsed_error = CollectionErrorOut.model_validate(json.loads(raw_error))
+        except (ValueError, ValidationError):
+            parsed_error = None
+
     return ModuleHealthOut(
         id=module_id,
         name=name,
@@ -112,6 +153,7 @@ def summarize_module_health(
         valid_points=valid,
         last_report_at=last_report,
         last_success_at=last_success,
+        last_error=parsed_error,
     )
 
 
