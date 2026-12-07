@@ -20,15 +20,21 @@ import argparse
 import asyncio
 import json
 import secrets
+import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
-from app.core.security import hash_password
-from app.db.bootstrap import ensure_v2_schema
+_V2_ROOT = str(Path(__file__).resolve().parents[1])
+if _V2_ROOT not in sys.path:
+    sys.path.insert(0, _V2_ROOT)
+
+from app.core.security import hash_password  # noqa: E402
+from app.db.bootstrap import ensure_v2_schema  # noqa: E402
 
 ADMIN_ROLE_CODES = frozenset({"ADMIN", "SUPER_ADMIN", "WRITE"})
 

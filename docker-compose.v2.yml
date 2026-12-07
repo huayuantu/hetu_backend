@@ -6,6 +6,7 @@
 
 services:
   collector-v2:
+    image: ${REGISTRY:+${REGISTRY}/}${IMAGE_NAME:-hetu_xinhong/hetu-backend}:${HETU_V2_VERSION:-latest}-v2
     build:
       context: ./v2
       dockerfile: Dockerfile
@@ -34,6 +35,7 @@ services:
       - my_network
 
   api-v2:
+    image: ${REGISTRY:+${REGISTRY}/}${IMAGE_NAME:-hetu_xinhong/hetu-backend}:${HETU_V2_VERSION:-latest}-v2
     build:
       context: ./v2
       dockerfile: Dockerfile
