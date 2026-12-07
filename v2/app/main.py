@@ -19,6 +19,7 @@ from app.domains.realtime.bridge import RedisDeltaBridge
 from app.domains.realtime.router import router as realtime_router
 from app.domains.scada.router import router as scada_router
 from app.domains.scada.uploads_router import router as platform_router
+from app.domains.updates.router import router as updates_router
 
 
 @asynccontextmanager
@@ -42,6 +43,7 @@ app.include_router(ledger_router)
 app.include_router(realtime_router)
 app.include_router(platform_router)
 app.include_router(admin_router)
+app.include_router(updates_router)
 app.include_router(ai_router)
 
 app.add_middleware(

@@ -1,0 +1,64 @@
+# Hetu SCADA V2 双活共存叠加编排文件
+# 用法（与现有 docker-compose.prod.yml 叠加，挂载同一 my_network，不改动 V1 容器与数据卷）：
+#   docker compose -f docker-compose.prod.yml -f docker-compose.v2.yml up -d api-v2 collector-v2
+#   # 切换采集器时仅停用旧 collector：
+#   docker compose -f docker-compose.prod.yml stop collector
+
+services:
+  collector-v2:
+    build:
+      context: ./v2
+      dockerfile: Dockerfile
+    hostname: hetu-collector-v2
+    restart: unless-stopped
+    command: ["/app/.venv/bin/python", "-m", "app.collector.runner"]
+    env_file:
+      - ${ENV_FILE_V2:-.env.v2}
+    environment:
+      DATABASE_URL: ${V2_DATABASE_URL:-postgresql+asyncpg://hetu:hetu@hetu-db:5432/hetu_v2}
+      REDIS_URL: ${V2_REDIS_URL:-redis://hetu-redis:6379/1}
+      PROMETHEUS_URL: http://hetu-tsdb:9090
+      COLLECTOR_METRICS_HOST: "0.0.0.0"
+      COLLECTOR_METRICS_PORT: "9108"
+    healthcheck:
+      test: ["/app/.venv/bin/python", "-c", "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:9108/health').status == 200"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - my_network
+
+  api-v2:
+    build:
+      context: ./v2
+      dockerfile: Dockerfile
+    hostname: hetu-api-v2
+    restart: unless-stopped
+    command: ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
+    env_file:
+      - ${ENV_FILE_V2:-.env.v2}
+    environment:
+      DATABASE_URL: ${V2_DATABASE_URL:-postgresql+asyncpg://hetu:hetu@hetu-db:5432/hetu_v2}
+      REDIS_URL: ${V2_REDIS_URL:-redis://hetu-redis:6379/1}
+      PROMETHEUS_URL: http://hetu-tsdb:9090
+    ports:
+      - "8001:8001"
+    healthcheck:
+      test: ["/app/.venv/bin/python", "-c", "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8001/api/v2/capabilities').status == 200"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+    networks:
+      - my_network

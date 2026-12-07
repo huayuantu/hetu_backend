@@ -2,6 +2,8 @@ from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
+    Boolean,
     Date,
     DateTime,
     Float,
@@ -118,3 +120,49 @@ class ScadaManualEntryAudit(Base):
     reason: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     operator_id: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class AppRelease(Base):
+    """客户端发布版本元数据"""
+
+    __tablename__ = "app_release"
+    __table_args__ = (
+        UniqueConstraint(
+            "version", "platform", "arch", "channel", name="uq_app_release_ver_plat_arch_ch"
+        ),
+        Index("ix_app_release_lookup", "platform", "arch", "channel", "is_active"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    version: Mapped[str] = mapped_column(String(50), index=True, nullable=False)
+    channel: Mapped[str] = mapped_column(String(16), default="stable", nullable=False)
+    platform: Mapped[str] = mapped_column(String(16), index=True, nullable=False)
+    arch: Mapped[str] = mapped_column(String(16), default="x64", nullable=False)
+    download_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_size: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    release_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    min_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    force_update: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class AppUpdateLog(Base):
+    """客户端更新行为审计日志"""
+
+    __tablename__ = "app_update_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_version: Mapped[str] = mapped_column(String(50), index=True, nullable=False)
+    target_version: Mapped[str] = mapped_column(String(50), index=True, nullable=False)
+    platform: Mapped[str] = mapped_column(String(16), nullable=False)
+    arch: Mapped[str] = mapped_column(String(16), default="x64", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), index=True, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    device_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )

@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     oss_bucket_name: str = "hetu-scada"
     oss_access_key_id: str = ""
     oss_access_key_secret: str = ""
+    release_api_token: str = ""
+    update_allowed_hosts: str = ""
 
     ys_appkey: str = ""
     ys_appsecret: str = ""

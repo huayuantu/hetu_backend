@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -430,5 +431,12 @@ async def get_metrics() -> Response:
     )
 
 
+@metrics_app.get("/health")
+async def get_health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
 if __name__ == "__main__":
-    uvicorn.run(metrics_app, host="127.0.0.1", port=9108)
+    bind_host = os.getenv("COLLECTOR_METRICS_HOST", "0.0.0.0")
+    bind_port = int(os.getenv("COLLECTOR_METRICS_PORT", "9108"))
+    uvicorn.run(metrics_app, host=bind_host, port=bind_port)

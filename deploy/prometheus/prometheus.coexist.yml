@@ -1,0 +1,34 @@
+# V1 / V2 长期双活共存版 Prometheus 配置
+# 说明：
+# 1. 保留 grm_local (pushgateway)、alertmanagers 与 rule_files，确保 V1 客户端与告警继续可用；
+# 2. 将 grm_module 采集源统一指向 collector-v2:9108（停用 V1 collector 以杜绝 GRM 单 SID 互踢）；
+# 3. 指标名与标签保持 grm_{module_number}_gauge{name="..."} 100% 一致，无缝衔接历史曲线。
+
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  - job_name: 'hetu_collector_v2'
+    metrics_path: '/metrics'
+    scheme: 'http'
+    static_configs:
+      - targets: ['hetu-collector-v2:9108']
+
+  - job_name: 'grm_local'
+    static_configs:
+      - targets: ['hetu-pushgateway:9091']
+    honor_labels: true
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['hetu-alertmanager:9093']
+
+rule_files:
+  - '/etc/prometheus/include/grm_*.rules'
