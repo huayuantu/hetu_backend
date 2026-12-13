@@ -5,6 +5,7 @@ from typing import Any
 from app.collector.drivers.base import BaseProtocolDriver, DataSourceConfig, ProtocolMeta
 from app.collector.drivers.grm import GrmProtocolDriver
 from app.collector.drivers.http_driver import HttpProtocolDriver
+from app.collector.drivers.mock_driver import MockProtocolDriver
 from app.collector.drivers.mqtt_driver import MqttProtocolDriver
 
 
@@ -38,3 +39,4 @@ driver_registry = DriverRegistry()
 driver_registry.register(GrmProtocolDriver)
 driver_registry.register(HttpProtocolDriver)
 driver_registry.register(MqttProtocolDriver)
+driver_registry.register(MockProtocolDriver)

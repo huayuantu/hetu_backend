@@ -166,3 +166,27 @@ class AppUpdateLog(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, index=True
     )
+
+
+class ScadaProcessGraph(Base):
+    """新一代 SVG 工艺组态图页（独立新表，与旧 scada_graph 完全隔离）"""
+
+    __tablename__ = "scada_process_graph"
+    __table_args__ = (Index("ix_process_graph_site_order", "site_id", "order"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    site_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(32), default="hetu-svg-v1", nullable=False)
+    data: Mapped[str] = mapped_column(
+        Text,
+        default='{"schema":"hetu-svg-v1","containers":[],"devices":[],"pipes":[],"groups":[]}',
+        nullable=False,
+    )
+    order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    status: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    remark: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )

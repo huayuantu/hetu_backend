@@ -5,6 +5,7 @@ services:
     image: hetu-api-v2:local
     build: ./v2
     restart: unless-stopped
+    command: ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "18001", "--no-access-log"]
     env_file: .env
     environment: &v2-environment
       DATABASE_URL: ${V2_COMPOSE_DATABASE_URL:-postgresql+asyncpg://hetu:hetu@postgres:5432/hetu}
@@ -111,6 +112,8 @@ services:
     command: ["/app/.venv/bin/uvicorn", "app.collector.runner:metrics_app", "--host", "0.0.0.0", "--port", "9108", "--no-access-log"]
     env_file: .env
     environment: *v2-environment
+    volumes:
+      - ./v2/app:/app/app
     depends_on:
       api-v2:
         condition: service_healthy

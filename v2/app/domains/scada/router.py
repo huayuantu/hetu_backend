@@ -1,3 +1,5 @@
+import asyncio
+import base64
 import logging
 import time
 from typing import Annotated, Any
@@ -18,6 +20,7 @@ from app.collector.health import (
 from app.core.database import get_db
 from app.core.redis import get_redis
 from app.domains.auth.deps import get_current_user, require_admin
+from app.domains.scada.dwg_vector_service import parse_dwg_bytes_to_compact_vector
 from app.domains.scada.video_client import (
     fetch_ivm_stream,
     fetch_ys_stream,
@@ -33,6 +36,7 @@ from app.models.existing import (
     ScadaVariable,
     SysUser,
 )
+from app.models.v2_tables import ScadaProcessGraph
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2/sites", tags=["scada"])
@@ -88,6 +92,44 @@ class GraphUpdateIn(BaseModel):
     name: str | None = None
     order: int | None = None
     remark: str | None = None
+
+
+class ProcessGraphOptionOut(BaseModel):
+    id: int
+    name: str
+    schema_version: str
+    order: int
+    status: int
+    remark: str | None = None
+
+
+class ProcessGraphDetailOut(ProcessGraphOptionOut):
+    site_id: int
+    data: str
+
+
+class ProcessGraphCreateIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    schema_version: str = Field(default="hetu-svg-v1", min_length=1, max_length=32)
+    data: str = Field(
+        default='{"schema":"hetu-svg-v1","containers":[],"devices":[],"pipes":[],"groups":[]}',
+        min_length=2,
+    )
+    order: int = 0
+    remark: str | None = None
+
+
+class ProcessGraphUpdateIn(BaseModel):
+    data: str = Field(..., min_length=2)
+    name: str | None = None
+    schema_version: str | None = None
+    order: int | None = None
+    remark: str | None = None
+
+
+class DwgParseIn(BaseModel):
+    filename: str = Field(default="drawing.dwg", min_length=1, max_length=255)
+    data_base64: str = Field(..., min_length=4)
 
 
 class VideoSourceOut(BaseModel):
@@ -552,3 +594,195 @@ async def save_dashboard_cards(
         )
         for c in created
     ]
+
+
+# ─────────────────────────────────────────────────────────────
+# 新一代 SVG 工艺组态图页 CRUD（独立表 scada_process_graph）与 DWG 无状态解析
+# ─────────────────────────────────────────────────────────────
+
+
+@router.get("/{site_id}/process-graphs", response_model=list[ProcessGraphOptionOut])
+async def list_site_process_graphs(
+    site_id: int,
+    _user: Annotated[SysUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ProcessGraphOptionOut]:
+    await _ensure_site(db, site_id)
+    graphs = list(
+        (
+            await db.execute(
+                select(ScadaProcessGraph)
+                .where(ScadaProcessGraph.site_id == site_id)
+                .order_by(ScadaProcessGraph.order, ScadaProcessGraph.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        ProcessGraphOptionOut(
+            id=g.id,
+            name=g.name,
+            schema_version=g.schema_version,
+            order=g.order,
+            status=g.status,
+            remark=g.remark,
+        )
+        for g in graphs
+    ]
+
+
+@router.get("/{site_id}/process-graphs/{graph_id}", response_model=ProcessGraphDetailOut)
+async def get_site_process_graph(
+    site_id: int,
+    graph_id: int,
+    _user: Annotated[SysUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProcessGraphDetailOut:
+    graph = (
+        await db.execute(
+            select(ScadaProcessGraph).where(
+                ScadaProcessGraph.id == graph_id, ScadaProcessGraph.site_id == site_id
+            )
+        )
+    ).scalar_one_or_none()
+    if graph is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Process graph not found")
+    return ProcessGraphDetailOut(
+        id=graph.id,
+        site_id=graph.site_id,
+        name=graph.name,
+        schema_version=graph.schema_version,
+        order=graph.order,
+        status=graph.status,
+        remark=graph.remark,
+        data=graph.data,
+    )
+
+
+@router.post(
+    "/{site_id}/process-graphs",
+    response_model=ProcessGraphDetailOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_site_process_graph(
+    site_id: int,
+    payload: ProcessGraphCreateIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProcessGraphDetailOut:
+    await _ensure_site(db, site_id)
+    graph = ScadaProcessGraph(
+        site_id=site_id,
+        name=payload.name,
+        schema_version=payload.schema_version,
+        data=payload.data,
+        order=payload.order,
+        status=1,
+        remark=payload.remark,
+    )
+    db.add(graph)
+    await db.commit()
+    await db.refresh(graph)
+    return ProcessGraphDetailOut(
+        id=graph.id,
+        site_id=graph.site_id,
+        name=graph.name,
+        schema_version=graph.schema_version,
+        order=graph.order,
+        status=graph.status,
+        remark=graph.remark,
+        data=graph.data,
+    )
+
+
+@router.put("/{site_id}/process-graphs/{graph_id}", response_model=ProcessGraphDetailOut)
+async def update_site_process_graph(
+    site_id: int,
+    graph_id: int,
+    payload: ProcessGraphUpdateIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProcessGraphDetailOut:
+    graph = (
+        await db.execute(
+            select(ScadaProcessGraph).where(
+                ScadaProcessGraph.id == graph_id, ScadaProcessGraph.site_id == site_id
+            )
+        )
+    ).scalar_one_or_none()
+    if graph is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Process graph not found")
+
+    graph.data = payload.data
+    if payload.name is not None:
+        graph.name = payload.name
+    if payload.schema_version is not None:
+        graph.schema_version = payload.schema_version
+    if payload.order is not None:
+        graph.order = payload.order
+    if payload.remark is not None:
+        graph.remark = payload.remark
+    await db.commit()
+    await db.refresh(graph)
+    return ProcessGraphDetailOut(
+        id=graph.id,
+        site_id=graph.site_id,
+        name=graph.name,
+        schema_version=graph.schema_version,
+        order=graph.order,
+        status=graph.status,
+        remark=graph.remark,
+        data=graph.data,
+    )
+
+
+@router.delete("/{site_id}/process-graphs/{graph_id}")
+async def delete_site_process_graph(
+    site_id: int,
+    graph_id: int,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, bool]:
+    graph = (
+        await db.execute(
+            select(ScadaProcessGraph).where(
+                ScadaProcessGraph.id == graph_id, ScadaProcessGraph.site_id == site_id
+            )
+        )
+    ).scalar_one_or_none()
+    if graph is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Process graph not found")
+    await db.delete(graph)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/{site_id}/dwg/parse")
+async def parse_site_dwg(
+    site_id: int,
+    payload: DwgParseIn,
+    _user: Annotated[SysUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    await _ensure_site(db, site_id)
+    try:
+        raw_b64 = payload.data_base64.split(",", 1)[-1]
+        raw_bytes = base64.b64decode(raw_b64, validate=True)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="无效的 Base64 文件内容"
+        ) from exc
+
+    if len(raw_bytes) > 30 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="DWG 文件不能超过 30MB",
+        )
+
+    try:
+        return await asyncio.to_thread(
+            parse_dwg_bytes_to_compact_vector, raw_bytes, payload.filename
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc

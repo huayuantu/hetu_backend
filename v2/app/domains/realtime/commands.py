@@ -163,13 +163,13 @@ class CommandService:
             read_items = await _gateway_read_single(gateway, variable)
             actual = read_items[0].value if read_items else target_value
             now_ts = int(time.time())
+            confirmed_pt = TelemetryPoint(id=variable.id, v=actual, ts=now_ts, q="good")
             changed = await publish_points(
                 self._redis,
                 site_id=site_id,
-                points=[TelemetryPoint(id=variable.id, v=actual, ts=now_ts, q="good")],
+                points=[confirmed_pt],
             )
-            if changed:
-                await realtime_hub.broadcast_delta(site_id, changed)
+            await realtime_hub.broadcast_delta(site_id, changed or [confirmed_pt])
 
             audit.actual_value = actual
             audit.status = "CONFIRMED"

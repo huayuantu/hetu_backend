@@ -14,14 +14,16 @@ from app.models.v2_tables import (
     AuthPasskeyCredential,
     AuthRefreshSession,
     ScadaCommandAudit,
+    ScadaProcessGraph,
     ScadaQueryPreset,
 )
 
-# 仅管理 v2 新增的 4 张表，绝不触碰现有 Django 表
+# 仅管理 v2 新增表，绝不触碰现有 Django 表
 V2_MANAGED_TABLES = {
     AuthPasskeyCredential.__tablename__,
     AuthRefreshSession.__tablename__,
     ScadaCommandAudit.__tablename__,
+    ScadaProcessGraph.__tablename__,
     ScadaQueryPreset.__tablename__,
 }
 

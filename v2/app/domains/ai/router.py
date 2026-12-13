@@ -30,6 +30,8 @@ from app.domains.ai.kb import (
 )
 from app.domains.ai.service import (
     AdminUsersAiUsageOut,
+    AgentChatIn,
+    AgentChatOut,
     AiComposeIn,
     AiComposeOut,
     AiPolicyOut,
@@ -67,6 +69,7 @@ from app.domains.ai.service import (
     get_user_ai_usage,
     get_user_personal_llm_config,
     normalize_base_url,
+    proxy_agent_chat,
     save_ai_policy,
     save_llm_config,
     save_user_llm_config,
@@ -493,6 +496,21 @@ async def alerts_ai_recommend(
         return await ai_recommend_alert_rules(db, redis, site_id, user.id, payload)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@router.post("/api/v2/ai/chat", response_model=AgentChatOut)
+async def unified_agent_chat_proxy(
+    payload: AgentChatIn,
+    user: Annotated[SysUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> AgentChatOut:
+    try:
+        return await proxy_agent_chat(db, redis, user.id, payload)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RuntimeError as exc:

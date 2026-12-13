@@ -35,6 +35,8 @@ SCENE_LABELS: dict[str, str] = {
     "analytics_diagnose": "曲线工艺解读",
     "analytics_report": "巡检 Summary",
     "alert_rule_recommend": "告警阈值推荐",
+    "scada_studio": "工艺组态助手",
+    "agent_chat": "智能体对话",
 }
 
 PRESET_INSTRUCTIONS: dict[str, str] = {
@@ -1743,4 +1745,272 @@ async def ai_recommend_alert_rules(
         variable_label=var_label,
         live_value=round(live_val, 3) if live_val is not None else None,
         recommendations=out_recs,
+    )
+
+
+# ─────────────────────────────────────────────────────────────
+# 统一前端 Agent 对话代理（支持多模态 + Function Calling + 复用用户/平台 Key 与记账）
+# ─────────────────────────────────────────────────────────────
+
+
+class AgentToolCallOut(BaseModel):
+    id: str
+    name: str
+    arguments: str
+
+
+class AgentChatIn(BaseModel):
+    scene: str = Field(default="scada_studio", min_length=1, max_length=64)
+    site_id: int | None = None
+    model: str | None = None
+    messages: list[dict[str, Any]] = Field(..., min_length=1)
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: str | dict[str, Any] | None = None
+    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    max_tokens: int = Field(default=4096, ge=64, le=32768)
+    has_images: bool = False
+
+
+class AgentChatOut(BaseModel):
+    content: str = ""
+    tool_calls: list[AgentToolCallOut] = Field(default_factory=list)
+    finish_reason: str = "stop"
+    model: str = ""
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    latency_ms: int = 0
+
+
+def _convert_messages_to_responses_input(
+    messages: list[dict[str, Any]],
+) -> tuple[str, list[dict[str, Any]]]:
+    system_parts: list[str] = []
+    input_items: list[dict[str, Any]] = []
+    for msg in messages:
+        role = str(msg.get("role") or "user")
+        content = msg.get("content")
+        if role == "system":
+            if isinstance(content, str) and content.strip():
+                system_parts.append(content)
+            continue
+        if role == "tool":
+            input_items.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": str(msg.get("tool_call_id") or ""),
+                    "output": content if isinstance(content, str) else json.dumps(content, ensure_ascii=False),
+                }
+            )
+            continue
+        if role == "assistant" and isinstance(msg.get("tool_calls"), list) and msg["tool_calls"]:
+            if isinstance(content, str) and content.strip():
+                input_items.append({"role": "assistant", "content": content})
+            for tc in msg["tool_calls"]:
+                fn = tc.get("function") or {}
+                input_items.append(
+                    {
+                        "type": "function_call",
+                        "call_id": str(tc.get("id") or ""),
+                        "name": str(fn.get("name") or tc.get("name") or ""),
+                        "arguments": str(fn.get("arguments") or tc.get("arguments") or "{}"),
+                    }
+                )
+            continue
+        if isinstance(content, list):
+            converted_parts: list[dict[str, Any]] = []
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                ptype = part.get("type")
+                if ptype == "text":
+                    converted_parts.append({"type": "input_text", "text": str(part.get("text") or "")})
+                elif ptype == "image_url":
+                    img_obj = part.get("image_url")
+                    url = img_obj.get("url") if isinstance(img_obj, dict) else str(img_obj or "")
+                    if url:
+                        converted_parts.append({"type": "input_image", "image_url": url})
+            input_items.append({"role": role, "content": converted_parts})
+        else:
+            input_items.append({"role": role, "content": str(content or "")})
+    return "\n\n".join(system_parts), input_items
+
+
+def _convert_tools_to_responses_format(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    converted: list[dict[str, Any]] = []
+    for t in tools:
+        if t.get("type") == "function" and isinstance(t.get("function"), dict):
+            fn = t["function"]
+            converted.append(
+                {
+                    "type": "function",
+                    "name": fn.get("name", ""),
+                    "description": fn.get("description", ""),
+                    "parameters": fn.get("parameters", {"type": "object", "properties": {}}),
+                }
+            )
+        else:
+            converted.append(t)
+    return converted
+
+
+async def proxy_agent_chat(
+    db: AsyncSession,
+    redis: Any,
+    user_id: int,
+    payload: AgentChatIn,
+) -> AgentChatOut:
+    """统一前端 Agent 代理：复用用户/平台 LLM 配置、每日限额校验、双协议适配与用量记账。"""
+    cfg, source, policy = await resolve_user_llm_config(redis, user_id)
+    if source == "unconfigured" or not cfg.api_key or not cfg.base_url or not cfg.model:
+        raise ValueError(
+            "你尚未配置个人 AI 接口，请前往「系统设置 → 我的 AI 配置与用量」填写个人 OpenAI 兼容 API Key"
+        )
+    if policy.daily_limit > 0:
+        today_calls = await _get_today_calls(redis, user_id)
+        if today_calls >= policy.daily_limit:
+            raise ValueError(f"今日 AI 调用次数已达上限（{policy.daily_limit} 次/天）")
+
+    effective_model = (payload.model or "").strip() or cfg.model
+    effective_cfg = LlmRuntimeConfig(
+        base_url=cfg.base_url,
+        api_key=cfg.api_key,
+        model=effective_model,
+        api_mode=cfg.api_mode,
+    )
+
+    site_name = ""
+    if payload.site_id is not None:
+        site = await db.get(ScadaSite, payload.site_id)
+        if site is not None:
+            site_name = site.name
+
+    base = normalize_base_url(effective_cfg.base_url)
+    headers = {
+        "Authorization": f"Bearer {effective_cfg.api_key}",
+        "Content-Type": "application/json",
+    }
+    start = time.perf_counter()
+
+    if effective_cfg.api_mode == "responses":
+        endpoint = f"{base}/responses"
+        instructions, input_items = _convert_messages_to_responses_input(payload.messages)
+        req_body: dict[str, Any] = {
+            "model": effective_cfg.model,
+            "input": input_items,
+            "temperature": payload.temperature,
+            "max_output_tokens": payload.max_tokens,
+        }
+        if instructions:
+            req_body["instructions"] = instructions
+        if payload.tools:
+            req_body["tools"] = _convert_tools_to_responses_format(payload.tools)
+            if payload.tool_choice is not None:
+                req_body["tool_choice"] = payload.tool_choice
+    else:
+        endpoint = f"{base}/chat/completions"
+        req_body = {
+            "model": effective_cfg.model,
+            "messages": payload.messages,
+            "temperature": payload.temperature,
+            "max_tokens": payload.max_tokens,
+        }
+        if payload.tools:
+            req_body["tools"] = payload.tools
+            if payload.tool_choice is not None:
+                req_body["tool_choice"] = payload.tool_choice
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(endpoint, headers=headers, json=req_body)
+    except Exception as exc:
+        await _record_ai_usage(
+            redis,
+            user_id=user_id,
+            site_id=payload.site_id,
+            site_name=site_name,
+            scene=payload.scene,
+            cfg=effective_cfg,
+            result=None,
+            ok=False,
+            error=str(exc),
+        )
+        raise RuntimeError(f"AI 上游网络异常: {exc}") from exc
+
+    latency_ms = max(1, int((time.perf_counter() - start) * 1000))
+    if resp.status_code >= 400:
+        err_msg = f"LLM 请求失败 (HTTP {resp.status_code}): {resp.text[:240]}"
+        await _record_ai_usage(
+            redis,
+            user_id=user_id,
+            site_id=payload.site_id,
+            site_name=site_name,
+            scene=payload.scene,
+            cfg=effective_cfg,
+            result=None,
+            ok=False,
+            error=err_msg,
+        )
+        raise RuntimeError(err_msg)
+
+    body = resp.json()
+    in_tok, out_tok, tot_tok = _extract_usage_tokens(body)
+    tool_calls_out: list[AgentToolCallOut] = []
+    content_text = ""
+    finish_reason = "stop"
+
+    if effective_cfg.api_mode == "responses":
+        content_text = _extract_responses_text(body)
+        for item in body.get("output") or []:
+            if isinstance(item, dict) and item.get("type") == "function_call":
+                tool_calls_out.append(
+                    AgentToolCallOut(
+                        id=str(item.get("call_id") or item.get("id") or f"call_{len(tool_calls_out)}"),
+                        name=str(item.get("name") or ""),
+                        arguments=str(item.get("arguments") or "{}"),
+                    )
+                )
+        if tool_calls_out:
+            finish_reason = "tool_calls"
+    else:
+        choice = (body.get("choices") or [{}])[0]
+        finish_reason = str(choice.get("finish_reason") or "stop")
+        msg_obj = choice.get("message") or {}
+        content_text = str(msg_obj.get("content") or "")
+        for tc in msg_obj.get("tool_calls") or []:
+            fn = tc.get("function") or {}
+            tool_calls_out.append(
+                AgentToolCallOut(
+                    id=str(tc.get("id") or f"call_{len(tool_calls_out)}"),
+                    name=str(fn.get("name") or ""),
+                    arguments=str(fn.get("arguments") or "{}"),
+                )
+            )
+
+    await _record_ai_usage(
+        redis,
+        user_id=user_id,
+        site_id=payload.site_id,
+        site_name=site_name,
+        scene=payload.scene,
+        cfg=effective_cfg,
+        result=LlmCallResult(
+            content=content_text,
+            prompt_tokens=in_tok,
+            completion_tokens=out_tok,
+            total_tokens=tot_tok,
+            latency_ms=latency_ms,
+        ),
+        ok=True,
+    )
+
+    return AgentChatOut(
+        content=content_text,
+        tool_calls=tool_calls_out,
+        finish_reason=finish_reason,
+        model=str(body.get("model") or effective_cfg.model),
+        prompt_tokens=in_tok,
+        completion_tokens=out_tok,
+        total_tokens=tot_tok,
+        latency_ms=latency_ms,
     )
