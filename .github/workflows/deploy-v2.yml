@@ -120,7 +120,7 @@ jobs:
           fi
 
           envsubst < env.v2.template > .env.v2
-          chmod 600 .env.v2
+          chmod 644 .env.v2
           echo "sync_env=true" >> "$GITHUB_OUTPUT"
           echo "✅ 已通过 GitHub Secrets 渲染 .env.v2"
 
@@ -177,8 +177,8 @@ jobs:
             fi
 
             echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY" -u "$REGISTRY_USERNAME" --password-stdin
-            docker compose -f docker-compose.coexist.yml pull
-            docker compose -f docker-compose.coexist.yml up -d
+            docker compose --env-file .env.v2 -f docker-compose.coexist.yml pull
+            docker compose --env-file .env.v2 -f docker-compose.coexist.yml up -d
 
             sleep 4
             curl -fsS http://127.0.0.1:8001/api/v2/capabilities >/dev/null
