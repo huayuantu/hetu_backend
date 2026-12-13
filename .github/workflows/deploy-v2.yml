@@ -66,9 +66,22 @@ jobs:
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest-v2
           cache-to: type=inline
 
+      - name: Check deploy credentials
+        id: check_deploy
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SKIP_DEPLOY: ${{ github.event.inputs.skip_deploy }}
+        run: |
+          if [ "$SKIP_DEPLOY" != "true" ] && [ -n "$DEPLOY_HOST" ] && [ -n "$DEPLOY_SSH_KEY" ]; then
+            echo "can_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "can_deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Render .env.v2 from GitHub Secrets
         id: render_env
-        if: ${{ github.event.inputs.skip_deploy != 'true' && secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' }}
+        if: ${{ steps.check_deploy.outputs.can_deploy == 'true' }}
         env:
           REGISTRY: ${{ env.REGISTRY }}
           IMAGE_NAME: ${{ env.IMAGE_NAME }}
@@ -112,7 +125,7 @@ jobs:
           echo "✅ 已通过 GitHub Secrets 渲染 .env.v2"
 
       - name: Sync compose and .env.v2 to server
-        if: ${{ github.event.inputs.skip_deploy != 'true' && secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' && steps.render_env.outputs.sync_env == 'true' }}
+        if: ${{ steps.check_deploy.outputs.can_deploy == 'true' && steps.render_env.outputs.sync_env == 'true' }}
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.DEPLOY_HOST }}
@@ -125,7 +138,7 @@ jobs:
           rm: false
 
       - name: Sync compose only (preserve server .env.v2)
-        if: ${{ github.event.inputs.skip_deploy != 'true' && secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' && steps.render_env.outputs.sync_env != 'true' }}
+        if: ${{ steps.check_deploy.outputs.can_deploy == 'true' && steps.render_env.outputs.sync_env != 'true' }}
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.DEPLOY_HOST }}
@@ -138,7 +151,7 @@ jobs:
           rm: false
 
       - name: Pull image and restart V2 containers
-        if: ${{ github.event.inputs.skip_deploy != 'true' && secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' }}
+        if: ${{ steps.check_deploy.outputs.can_deploy == 'true' }}
         uses: appleboy/ssh-action@v1.0.3
         env:
           REGISTRY: ${{ env.REGISTRY }}
