@@ -1,0 +1,1295 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>河图 Hetu SCADA — 专注养殖污水的 AI 智慧运营平台</title>
+  <meta name="description" content="河图 Hetu SCADA V2 专注规模化养殖场污水处理：遵循 ISA-101 工业界面规范，内置场景化 AI 运营助手、DWG 识图自动构建组态、汇川/信捷/台达等国产 PLC 全系直连与双轨省流采集。" />
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-canvas" aria-hidden="true">
+    <div class="bg-grid"></div>
+    <div class="bg-glow bg-glow-1"></div>
+    <div class="bg-glow bg-glow-2"></div>
+  </div>
+
+  <!-- 顶部导航 -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="河图 SCADA 首页">
+        <img src="./assets/logo.png" alt="河图 SCADA Logo" class="brand-logo" width="32" height="32" />
+        <span class="brand-name">河图 SCADA</span>
+        <span class="brand-badge">V2</span>
+      </a>
+
+      <nav class="main-nav" aria-label="主导航">
+        <a href="#live-app">真实组态与 AI</a>
+        <a href="#ledger">电子运营台账</a>
+        <a href="#ai-dwg">DWG 识图组态</a>
+        <a href="#tech-stack">国产 PLC 与协议</a>
+        <a href="#analytics">曲线与容灾</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-open-demo>
+          预约演示
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero 首屏 + 真实中文 ISA-101 活体桌面端（含 AI 助手 C 位交互） -->
+    <section id="live-app" class="hero">
+      <div class="container hero-content">
+        <div class="hero-pill">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>河图 V2 · 专注养殖污水智慧运营</span>
+        </div>
+
+        <h1 class="hero-title">
+          懂养殖污水的<br />
+          <span class="text-gradient">AI 智慧监控平台</span>
+        </h1>
+
+        <p class="hero-subtitle">
+          集 <strong>SCADA 工艺组态</strong>、<strong>AI 运营助手</strong>、<strong>电子化台账</strong>与<strong>国产 PLC 全协议采集</strong>于一体，
+          让每一座规模化养殖场环保站更稳、更省、更好管。
+        </p>
+
+        <div class="hero-cta">
+          <button type="button" class="btn btn-primary btn-lg" data-open-demo>
+            预约方案演示
+          </button>
+          <a href="#ai-dwg" class="btn btn-ghost btn-lg">
+            观看 DWG → SCADA 演示
+          </a>
+        </div>
+
+        <p class="hero-note">
+          支持 Windows / macOS 原生客户端 · 仅限养殖环保企业定向授权交付，不开放公开下载（下方客户端界面可直接点击体验）
+        </p>
+
+        <!-- 真实高保真中文 ISA-101 桌面端活体模拟窗口 -->
+        <div class="app-window" aria-label="河图 SCADA 真实桌面端界面交互预览">
+          <!-- macOS / 桌面窗口顶栏 -->
+          <div class="app-titlebar">
+            <div class="win-dots" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="app-titlebar-center">
+              <span class="site-pill">
+                <span class="dot-green"></span>
+                示范站 · 万头生态猪场环保站 · 在线
+              </span>
+              <span class="poll-pill">双轨热轮询 5s · 614 测点</span>
+            </div>
+            <div class="app-titlebar-right">
+              <span class="ver-tag">Hetu Desktop v2.1.3</span>
+            </div>
+          </div>
+
+          <!-- 真实 AppShell 三栏布局：58px 精简轨 + 主工作区 + 右侧 AI 运营助手 -->
+          <div class="app-shell">
+            <!-- 1. 左侧 58px 真实导航轨 -->
+            <aside class="app-rail" aria-label="客户端模块切换">
+              <div class="rail-logo" title="河图 SCADA 控制中心">河图</div>
+              <button type="button" class="rail-item is-active" data-app-tab="scada">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+                <span>监控</span>
+              </button>
+              <button type="button" class="rail-item" data-app-tab="dashboard">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 13h8V3H3v10zm10 8h8v-6h-8v6zM3 21h8v-6H3v6zm10-18v8h8V3h-8z"/></svg>
+                <span>总览</span>
+              </button>
+              <button type="button" class="rail-item" data-app-tab="analytics">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-7"/></svg>
+                <span>数据</span>
+              </button>
+              <button type="button" class="rail-item" data-app-tab="video">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="14" height="14" rx="2"/><path d="M16 10l6-3v10l-6-3v-4z"/></svg>
+                <span>视频</span>
+              </button>
+              <button type="button" class="rail-item" data-app-tab="ledger">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
+                <span>台账</span>
+              </button>
+              <div class="rail-spacer"></div>
+              <div class="rail-avatar" title="值班工程师 · 管理员">管</div>
+            </aside>
+
+            <!-- 2. 中间真实 ISA-101 主工作区 -->
+            <div class="app-main">
+              <!-- Tab 1: SCADA 养殖污水工艺组态 -->
+              <div class="app-pane is-active" data-app-pane="scada">
+                <div class="pane-head">
+                  <div>
+                    <div class="pane-title">A/O 养殖污水生化处理工艺组态</div>
+                    <div class="pane-sub">汇川 H5U + 信捷 XD5 + HJ 212 在线仪 · 实时工况同步</div>
+                  </div>
+                  <div class="pane-badges">
+                    <span class="isa-badge isa-ok">出水达标</span>
+                    <span class="isa-badge isa-warn">早间清粪负荷 +18%</span>
+                  </div>
+                </div>
+
+                <!-- 4 个真实 ISA-101 KPI 卡片 -->
+                <div class="isa-kpi-row">
+                  <div class="isa-kpi">
+                    <span class="kpi-name">出水 COD</span>
+                    <strong class="kpi-val" data-live-cod>142.6 <small>mg/L</small></strong>
+                    <span class="kpi-meta ok">国标 ≤ 400 · 达标</span>
+                  </div>
+                  <div class="isa-kpi">
+                    <span class="kpi-name">出水氨氮 NH₃-N</span>
+                    <strong class="kpi-val warn-text" data-live-nh3>46.8 <small>mg/L</small></strong>
+                    <span class="kpi-meta warn">内控预警 50 · 关注</span>
+                  </div>
+                  <div class="isa-kpi">
+                    <span class="kpi-name">好氧池溶解氧 DO</span>
+                    <strong class="kpi-val" data-live-do>2.65 <small>mg/L</small></strong>
+                    <span class="kpi-meta ok">1# 风机 42.5 Hz</span>
+                  </div>
+                  <div class="isa-kpi">
+                    <span class="kpi-name">今日处理水量</span>
+                    <strong class="kpi-val" data-live-flow>286.4 <small>m³</small></strong>
+                    <span class="kpi-meta ok">提升泵 P1 运行中</span>
+                  </div>
+                </div>
+
+                <!-- 严格对齐真实养殖污水 A/O 工艺（源自 catalog.ts ao_simple）：集水池(潜污泵) → 缺氧池A(潜水搅拌机) → 好氧池O(三叶罗茨风机+微孔曝气盘) → 锥底二沉池(中心刮泥机) → 达标出水；二沉池底 → 污泥回流泵 → 缺氧池A -->
+                <div class="scada-canvas hetu-svg-stage">
+                  <svg viewBox="0 0 780 286" class="scada-svg" role="img" aria-label="真实养殖污水 A/O 生化处理工艺组态（集水池-缺氧池-好氧池-二沉池-污泥回流至缺氧池）">
+                    <defs>
+                      <linearGradient id="hetuWaterV" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#0284c7"/></linearGradient>
+                      <linearGradient id="hetuSewageV" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#64748b"/><stop offset="100%" stop-color="#334155"/></linearGradient>
+                      <linearGradient id="hetuSludgeV" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#d97706"/><stop offset="100%" stop-color="#78350f"/></linearGradient>
+                      <linearGradient id="hetuMetalV" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#94a3b8"/><stop offset="55%" stop-color="#475569"/><stop offset="100%" stop-color="#1e293b"/></linearGradient>
+                      <linearGradient id="hetuMetalH" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#94a3b8"/><stop offset="55%" stop-color="#475569"/><stop offset="100%" stop-color="#1e293b"/></linearGradient>
+                    </defs>
+
+                    <!-- 1) 原水/污水主工艺管线：集水池潜污泵压出 → 缺氧池A → 好氧池O → 二沉池 -->
+                    <path d="M 74 134 V 78 H 188 V 96 M 298 138 H 340 M 478 138 H 520" fill="none" stroke="var(--pipe-sewage)" stroke-width="6.5" stroke-linejoin="round"/>
+                    <path d="M 74 134 V 78 H 188 V 96 M 298 138 H 340 M 478 138 H 520" fill="none" stroke="var(--pipe-sewage-dash)" stroke-width="2" class="pipe-dash-fwd"/>
+
+                    <!-- 2) 曝气管线：三叶罗茨风机 → 好氧池O底部微孔曝气盘 -->
+                    <path d="M 410 56 V 184" fill="none" stroke="var(--pipe-air)" stroke-width="5.5"/>
+                    <path d="M 410 56 V 184" fill="none" stroke="var(--pipe-air-dash)" stroke-width="2" class="pipe-dash-fwd"/>
+
+                    <!-- 3) 真实 RAS 污泥回流管线：二沉池锥底 → 污泥回流泵(卧式离心泵) → 缺氧池(A池) -->
+                    <path d="M 574 198 V 242 H 442 M 370 242 H 236 V 198" fill="none" stroke="var(--pipe-sludge)" stroke-width="5.5" stroke-linejoin="round"/>
+                    <path d="M 574 198 V 242 H 442 M 370 242 H 236 V 198" fill="none" stroke="var(--pipe-sludge-dash)" stroke-width="1.8" class="pipe-dash-fwd"/>
+
+                    <!-- 4) 达标清水管线：二沉池出水 → 电动蝶阀 → 达标出水口 -->
+                    <path d="M 628 134 H 660 M 696 134 H 712" fill="none" stroke="var(--pipe-clean)" stroke-width="6"/>
+                    <path d="M 628 134 H 660 M 696 134 H 712" fill="none" stroke="var(--pipe-clean-dash)" stroke-width="2" class="pipe-dash-fwd"/>
+
+                    <!-- [池体 1] 集水池 (tank-vessel) + WQ 潜污泵 (pump-submersible) -->
+                    <g transform="translate(22, 96)">
+                      <rect x="2" y="4" width="112" height="96" rx="3" fill="var(--concrete-fill)"/>
+                      <clipPath id="heroRegClip"><rect x="4" y="6" width="108" height="92"/></clipPath>
+                      <g clip-path="url(#heroRegClip)">
+                        <rect x="4" y="34" width="108" height="68" fill="url(#hetuSewageV)" opacity="0.82"/>
+                        <path d="M-24 34 Q-12 31 0 34 T24 34 T48 34 T72 34 T96 34 T120 34 T144 34 L144 42 L-24 42 Z" fill="var(--water-hi)" opacity="0.28" class="anim-wave"/>
+                      </g>
+                      <path d="M2 2 L2 100 L114 100 L114 2" fill="none" stroke="var(--concrete-wall)" stroke-width="3.4" stroke-linejoin="round"/>
+                      <rect x="64" y="8" width="44" height="15" rx="3" fill="var(--badge-bg)" opacity="0.92"/>
+                      <text x="86" y="18.5" text-anchor="middle" font-size="8.5" font-weight="700" fill="#f1f5f9">3.2 m</text>
+                      <!-- 1# WQ 潜污泵 -->
+                      <g transform="translate(31, 46)">
+                        <rect x="11" y="4" width="20" height="16" rx="3" fill="url(#hetuMetalH)" stroke="var(--ok)" stroke-width="1.6"/>
+                        <path d="M8 20 L34 20 L36 34 L6 34 Z" fill="url(#hetuMetalV)" stroke="var(--ok)" stroke-width="1.6"/>
+                        <circle cx="21" cy="27" r="6.5" fill="var(--bg-card)" stroke="var(--equip-stroke)" stroke-width="1"/>
+                        <g class="anim-spin-fast">
+                          <circle cx="21" cy="27" r="4.5" fill="none" stroke="var(--ok)" stroke-width="1.8" stroke-dasharray="3.5 2.5"/>
+                        </g>
+                        <text x="21" y="-1" text-anchor="middle" font-size="8" font-weight="700" fill="#34d399">1#潜污泵</text>
+                      </g>
+                      <text x="58" y="116" text-anchor="middle" font-size="10" font-weight="700" fill="#e2e8f0">集水/调节池</text>
+                    </g>
+
+                    <!-- [池体 2] 缺氧池 (A池) + 潜水搅拌机 (mixer-submersible) -->
+                    <g transform="translate(174, 96)">
+                      <rect x="2" y="4" width="122" height="96" rx="3" fill="var(--concrete-fill)"/>
+                      <clipPath id="heroAnoxClip"><rect x="4" y="6" width="118" height="92"/></clipPath>
+                      <g clip-path="url(#heroAnoxClip)">
+                        <rect x="4" y="28" width="118" height="74" fill="url(#hetuSludgeV)" opacity="0.58"/>
+                        <path d="M-24 28 Q-12 25 0 28 T24 28 T48 28 T72 28 T96 28 T120 28 T144 28 T168 28 L168 36 L-24 36 Z" fill="var(--water-hi)" opacity="0.24" class="anim-wave"/>
+                      </g>
+                      <path d="M2 2 L2 100 L124 100 L124 2" fill="none" stroke="var(--concrete-wall)" stroke-width="3.4" stroke-linejoin="round"/>
+                      <rect x="64" y="8" width="54" height="15" rx="3" fill="var(--badge-bg)" opacity="0.92"/>
+                      <text x="91" y="18.5" text-anchor="middle" font-size="8.5" font-weight="700" fill="#2dd4bf">ORP -185</text>
+                      <!-- 潜水搅拌机 -->
+                      <g transform="translate(22, 50)">
+                        <line x1="8" y1="-44" x2="8" y2="38" stroke="var(--equip-stroke)" stroke-width="1.8"/>
+                        <rect x="4" y="12" width="24" height="14" rx="4" fill="url(#hetuMetalV)" stroke="var(--ok)" stroke-width="1.6"/>
+                        <line x1="28" y1="19" x2="34" y2="19" stroke="var(--equip-stroke)" stroke-width="2.4"/>
+                        <g class="anim-spin-fast">
+                          <ellipse cx="35" cy="14" rx="2.2" ry="5.5" fill="var(--ok)"/>
+                          <ellipse cx="35" cy="24" rx="2.2" ry="5.5" fill="var(--ok)"/>
+                        </g>
+                        <text x="20" y="7" text-anchor="middle" font-size="8" font-weight="700" fill="#34d399">1#搅拌机</text>
+                      </g>
+                      <text x="63" y="116" text-anchor="middle" font-size="10" font-weight="700" fill="#e2e8f0">缺氧池 (A池)</text>
+                    </g>
+
+                    <!-- [池体 3] 三叶罗茨风机 (blower-roots) + 好氧池 (O池) + 微孔曝气盘 (aerator-disc) -->
+                    <g transform="translate(366, 8)">
+                      <rect x="6" y="4" width="76" height="42" rx="21" fill="var(--bg-card)" stroke="var(--ok)" stroke-width="2.2"/>
+                      <g class="anim-spin-origin-cw" style="transform-origin: 30px 25px;">
+                        <ellipse cx="30" cy="18" rx="3.5" ry="8" fill="var(--ok)"/>
+                        <ellipse cx="30" cy="18" rx="3.5" ry="8" fill="var(--ok)" transform="rotate(120 30 25)"/>
+                        <ellipse cx="30" cy="18" rx="3.5" ry="8" fill="var(--ok)" transform="rotate(240 30 25)"/>
+                      </g>
+                      <g class="anim-spin-origin-ccw" style="transform-origin: 58px 25px;">
+                        <ellipse cx="58" cy="18" rx="3.5" ry="8" fill="var(--ok)" transform="rotate(60 58 25)"/>
+                        <ellipse cx="58" cy="18" rx="3.5" ry="8" fill="var(--ok)" transform="rotate(180 58 25)"/>
+                        <ellipse cx="58" cy="18" rx="3.5" ry="8" fill="var(--ok)" transform="rotate(300 58 25)"/>
+                      </g>
+                      <rect x="14" y="46" width="60" height="5" rx="1.5" fill="var(--metal-dark)"/>
+                      <text x="90" y="28" font-size="9" font-weight="700" fill="#38bdf8">1# 罗茨风机 42.5Hz</text>
+                    </g>
+
+                    <g transform="translate(340, 96)">
+                      <rect x="2" y="4" width="136" height="96" rx="3" fill="var(--concrete-fill)"/>
+                      <clipPath id="heroAeroClip"><rect x="4" y="6" width="132" height="92"/></clipPath>
+                      <g clip-path="url(#heroAeroClip)">
+                        <rect x="4" y="26" width="132" height="76" fill="url(#hetuWaterV)" opacity="0.65"/>
+                        <path d="M-24 26 Q-12 23 0 26 T24 26 T48 26 T72 26 T96 26 T120 26 T144 26 T168 26 L168 34 L-24 34 Z" fill="var(--water-hi)" opacity="0.32" class="anim-wave"/>
+                        <!-- 微孔曝气盘 + 气泡上升动画 -->
+                        <line x1="16" y1="88" x2="122" y2="88" stroke="var(--pipe-air)" stroke-width="3.5" stroke-linecap="round"/>
+                        <ellipse cx="40" cy="83" rx="12" ry="3" fill="url(#hetuMetalH)" stroke="var(--ok)" stroke-width="1.3"/>
+                        <ellipse cx="98" cy="83" rx="12" ry="3" fill="url(#hetuMetalH)" stroke="var(--ok)" stroke-width="1.3"/>
+                        <circle cx="36" cy="76" r="1.8" fill="var(--bubble-col)" class="bubble-a"/>
+                        <circle cx="48" cy="78" r="1.6" fill="var(--bubble-col)" class="bubble-b"/>
+                        <circle cx="70" cy="75" r="1.9" fill="var(--bubble-col)" class="bubble-c"/>
+                        <circle cx="94" cy="77" r="1.7" fill="var(--bubble-col)" class="bubble-a"/>
+                        <circle cx="106" cy="76" r="1.9" fill="var(--bubble-col)" class="bubble-b"/>
+                      </g>
+                      <path d="M2 2 L2 100 L138 100 L138 2" fill="none" stroke="var(--water-hi)" stroke-width="3" stroke-linejoin="round"/>
+                      <rect x="74" y="8" width="58" height="15" rx="3" fill="var(--badge-bg)" opacity="0.92"/>
+                      <text x="103" y="18.5" text-anchor="middle" font-size="8.5" font-weight="700" fill="#38bdf8">DO 2.65</text>
+                      <text x="70" y="116" text-anchor="middle" font-size="10" font-weight="700" fill="#f1f5f9">好氧曝气池 (O池)</text>
+                    </g>
+
+                    <!-- [池体 4] 锥底二沉池 (tank-clarifier) + 中心刮泥机 (scraper-bridge) -->
+                    <g transform="translate(520, 96)">
+                      <polygon points="2,4 106,4 106,74 72,102 36,102 2,74" fill="var(--concrete-fill)"/>
+                      <clipPath id="heroClarClip"><polygon points="4,6 104,6 104,73 72,100 36,100 4,73"/></clipPath>
+                      <g clip-path="url(#heroClarClip)">
+                        <rect x="4" y="28" width="100" height="74" fill="url(#hetuWaterV)" opacity="0.48"/>
+                        <polygon points="14,74 94,74 72,100 36,100" fill="url(#hetuSludgeV)" opacity="0.82"/>
+                      </g>
+                      <rect x="47" y="4" width="14" height="28" fill="var(--metal-mid)" stroke="var(--equip-stroke)" stroke-width="1"/>
+                      <polyline points="2,2 2,74 36,102 72,102 106,74 106,2" fill="none" stroke="var(--concrete-wall)" stroke-width="3.2" stroke-linejoin="round"/>
+                      <g transform="translate(4, -10)">
+                        <rect x="0" y="10" width="100" height="5" rx="1.5" fill="url(#hetuMetalV)" stroke="var(--equip-stroke)" stroke-width="1"/>
+                        <rect x="40" y="0" width="20" height="10" rx="2.5" fill="url(#hetuMetalH)" stroke="var(--ok)" stroke-width="1.5"/>
+                        <line x1="50" y1="15" x2="50" y2="86" stroke="var(--ok)" stroke-width="2"/>
+                        <g class="anim-scraper-3d">
+                          <line x1="18" y1="82" x2="82" y2="82" stroke="var(--ok)" stroke-width="2.2"/>
+                          <line x1="28" y1="75" x2="28" y2="86" stroke="var(--ok)" stroke-width="1.8"/>
+                          <line x1="72" y1="75" x2="72" y2="86" stroke="var(--ok)" stroke-width="1.8"/>
+                        </g>
+                      </g>
+                      <text x="54" y="118" text-anchor="middle" font-size="10" font-weight="700" fill="#e2e8f0">锥底二沉池</text>
+                    </g>
+
+                    <!-- [设备 5] 电动对夹蝶阀 (valve-motorized) -->
+                    <g transform="translate(652, 100)">
+                      <rect x="10" y="2" width="32" height="16" rx="4" fill="url(#hetuMetalV)" stroke="var(--ok)" stroke-width="1.6"/>
+                      <rect x="23" y="18" width="6" height="14" fill="url(#hetuMetalH)" stroke="var(--equip-stroke)" stroke-width="1"/>
+                      <polygon points="8,24 26,34 8,44" fill="var(--bg-card)" stroke="var(--ok)" stroke-width="1.8" stroke-linejoin="round"/>
+                      <polygon points="44,24 26,34 44,44" fill="var(--bg-card)" stroke="var(--ok)" stroke-width="1.8" stroke-linejoin="round"/>
+                      <rect x="17" y="31.5" width="18" height="5" rx="2" fill="var(--ok)"/>
+                      <text x="26" y="57" text-anchor="middle" font-size="8.5" font-weight="700" fill="#94a3b8">出水阀</text>
+                    </g>
+
+                    <!-- [边界 6] 达标出水 (outlet-discharge) -->
+                    <g transform="translate(708, 114)">
+                      <path d="M22 28 L22 40 L64 40 L64 28" fill="var(--bg-card)" stroke="var(--concrete-wall)" stroke-width="1.8" stroke-linejoin="round"/>
+                      <rect x="23.5" y="30" width="39" height="8.5" rx="1" fill="url(#hetuWaterV)" opacity="0.85"/>
+                      <rect x="4" y="8" width="6" height="22" rx="1.2" fill="url(#hetuMetalV)" stroke="var(--equip-stroke)" stroke-width="1.2"/>
+                      <rect x="10" y="11" width="24" height="16" rx="1.2" fill="url(#hetuMetalV)" stroke="var(--equip-stroke)" stroke-width="1.4"/>
+                      <rect x="28" y="12" width="4" height="14" fill="var(--ok)"/>
+                      <path d="M34 19 Q46 19 48 32" fill="none" stroke="var(--water-hi)" stroke-width="3.2" stroke-linecap="round"/>
+                      <path d="M34 19 Q46 19 48 32" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" class="pipe-dash-fwd"/>
+                      <text x="36" y="56" text-anchor="middle" font-size="9.5" font-weight="700" fill="#34d399">达标出水</text>
+                    </g>
+
+                    <!-- [设备 7] 污泥回流泵 (pump-centrifugal，连接二沉池底 → 缺氧池A) -->
+                    <g transform="translate(370, 218)">
+                      <rect x="4" y="41" width="64" height="5" rx="1.5" fill="var(--metal-dark)"/>
+                      <rect x="6" y="14" width="24" height="22" rx="3" fill="url(#hetuMetalV)" stroke="var(--ok)" stroke-width="1.8"/>
+                      <rect x="30" y="20" width="10" height="10" fill="url(#hetuMetalV)" stroke="var(--equip-stroke)" stroke-width="1.2"/>
+                      <circle cx="52" cy="24" r="14" fill="url(#hetuMetalV)" stroke="var(--ok)" stroke-width="2"/>
+                      <circle cx="52" cy="24" r="9" fill="var(--bg-card)" stroke="var(--equip-stroke)" stroke-width="1.1"/>
+                      <g class="anim-spin-fast">
+                        <circle cx="52" cy="24" r="6" fill="none" stroke="var(--ok)" stroke-width="2" stroke-dasharray="4.5 3.5"/>
+                        <circle cx="52" cy="24" r="2" fill="var(--equip-stroke)"/>
+                      </g>
+                      <text x="36" y="58" text-anchor="middle" font-size="9" font-weight="700" fill="#fbbf24">污泥回流泵 (RAS → 缺氧池A)</text>
+                    </g>
+                  </svg>
+                </div>
+              </div>
+
+              <!-- Tab 2: 总览看板 -->
+              <div class="app-pane" data-app-pane="dashboard">
+                <div class="pane-head">
+                  <div>
+                    <div class="pane-title">站点运行总览看板（支持 AI 一键生成卡片）</div>
+                    <div class="pane-sub">冷热分离按需订阅 · 多站点健康度一屏汇总</div>
+                  </div>
+                  <span class="isa-badge isa-ok">3 座养殖站全部在线</span>
+                </div>
+                <div class="dash-cards-grid">
+                  <div class="dash-card">
+                    <div class="dash-card-top"><span>1# 罗茨风机电流</span><span class="isa-badge isa-ok">运行</span></div>
+                    <div class="dash-card-val">28.4 <small>A</small></div>
+                    <div class="dash-card-bar"><span style="width: 68%"></span></div>
+                  </div>
+                  <div class="dash-card">
+                    <div class="dash-card-top"><span>2# 罗茨风机（备用）</span><span class="isa-badge">待机</span></div>
+                    <div class="dash-card-val">0.0 <small>A</small></div>
+                    <div class="dash-card-bar"><span style="width: 4%"></span></div>
+                  </div>
+                  <div class="dash-card">
+                    <div class="dash-card-top"><span>碳源加药罐液位</span><span class="isa-badge isa-warn">余量 24%</span></div>
+                    <div class="dash-card-val">0.48 <small>m</small></div>
+                    <div class="dash-card-bar warn"><span style="width: 24%"></span></div>
+                  </div>
+                  <div class="dash-card">
+                    <div class="dash-card-top"><span>今日化验台账 (SV30)</span><span class="isa-badge isa-ok">已录入</span></div>
+                    <div class="dash-card-val">28.0 <small>%</small></div>
+                    <div class="dash-card-bar"><span style="width: 56%"></span></div>
+                  </div>
+                  <div class="dash-card dash-card-wide" id="aiDraftCardSlot">
+                    <div class="dash-card-top"><span>AI 推荐卡片 · 曝气能耗与氨氮相关性</span><span class="isa-badge isa-ai">AI 生成草稿</span></div>
+                    <p class="dash-card-note">点击右侧 AI 助手中的「生成曝气节能看板卡片」，体验 AI 自动配置并应用卡片到总览。</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tab 3: 数据分析 -->
+              <div class="app-pane" data-app-pane="analytics">
+                <div class="pane-head">
+                  <div>
+                    <div class="pane-title">时序数据分析（Prometheus 365 天热存）</div>
+                    <div class="pane-sub">多变量叠加对比 · 一键导出 Excel 报表</div>
+                  </div>
+                  <span class="isa-badge isa-ok">365D 可查</span>
+                </div>
+                <div class="mini-analytics-box">
+                  <svg viewBox="0 0 680 210" class="chart-svg" role="img" aria-label="出水 COD 与氨氮 24 小时对比曲线">
+                    <line x1="40" y1="30" x2="660" y2="30" stroke="rgba(148,163,184,0.12)"/>
+                    <line x1="40" y1="80" x2="660" y2="80" stroke="rgba(148,163,184,0.12)"/>
+                    <line x1="40" y1="130" x2="660" y2="130" stroke="rgba(148,163,184,0.12)"/>
+                    <line x1="40" y1="180" x2="660" y2="180" stroke="rgba(148,163,184,0.2)"/>
+                    <path d="M40 135 C120 130, 170 95, 240 82 C310 70, 380 112, 460 105 C540 98, 600 118, 660 112" fill="none" stroke="#22d3ee" stroke-width="2.5"/>
+                    <path d="M40 155 C120 152, 170 120, 240 102 C310 88, 380 138, 460 132 C540 128, 600 142, 660 136" fill="none" stroke="#f59e0b" stroke-width="2.2"/>
+                    <circle cx="240" cy="82" r="4.5" fill="#22d3ee"/>
+                    <circle cx="240" cy="102" r="4.5" fill="#f59e0b"/>
+                    <rect x="255" y="44" width="176" height="44" rx="6" fill="#091526" stroke="#334155"/>
+                    <text x="266" y="62" fill="#e2e8f0" font-size="10.5" font-weight="600">08:00 早间清粪高峰</text>
+                    <text x="266" y="78" fill="#22d3ee" font-size="10">COD 168 · NH₃-N 49.2</text>
+                    <text x="40" y="198" fill="#64748b" font-size="10">00:00</text>
+                    <text x="225" y="198" fill="#64748b" font-size="10">08:00</text>
+                    <text x="430" y="198" fill="#64748b" font-size="10">16:00</text>
+                    <text x="630" y="198" fill="#64748b" font-size="10">24:00</text>
+                  </svg>
+                </div>
+              </div>
+
+              <!-- Tab 4: 多源视频监控（萤石云 + 华为 IVM 异构统一融合） -->
+              <div class="app-pane" data-app-pane="video">
+                <div class="pane-head">
+                  <div>
+                    <div class="pane-title">厂区多路实时视频监控（萤石云 + 华为 IVM 统一接入）</div>
+                    <div class="pane-sub">自动保活令牌与通道探活 · 异常告警一屏核验现场实景</div>
+                  </div>
+                  <span class="isa-badge isa-ok">4/4 通道在线</span>
+                </div>
+                <div class="video-grid">
+                  <div class="cam-tile">
+                    <div class="cam-head">
+                      <span class="cam-live"><i class="dot-green"></i>LIVE · 萤石云</span>
+                      <span class="cam-meta">1080P · 24fps</span>
+                    </div>
+                    <div class="cam-screen cam-screen-1">
+                      <span class="cam-reticle" aria-hidden="true"></span>
+                      <div class="cam-overlay-tag">进水格栅 / 固液分离间 · 正常运行</div>
+                    </div>
+                    <div class="cam-foot">
+                      <span>CH-01 预处理间</span>
+                      <span class="cam-status">P1 提升泵运行中</span>
+                    </div>
+                  </div>
+
+                  <div class="cam-tile">
+                    <div class="cam-head">
+                      <span class="cam-live"><i class="dot-green"></i>LIVE · 华为 IVM</span>
+                      <span class="cam-meta">1080P · 低延迟</span>
+                    </div>
+                    <div class="cam-screen cam-screen-2">
+                      <span class="cam-reticle" aria-hidden="true"></span>
+                      <div class="cam-overlay-tag">好氧曝气池表面 · 气泡均匀无异常泡沫</div>
+                    </div>
+                    <div class="cam-foot">
+                      <span>CH-02 好氧曝气池</span>
+                      <span class="cam-status">DO 2.65 mg/L</span>
+                    </div>
+                  </div>
+
+                  <div class="cam-tile">
+                    <div class="cam-head">
+                      <span class="cam-live"><i class="dot-green"></i>LIVE · 华为 IVM</span>
+                      <span class="cam-meta">1080P · 红外夜视</span>
+                    </div>
+                    <div class="cam-screen cam-screen-3">
+                      <span class="cam-reticle" aria-hidden="true"></span>
+                      <div class="cam-overlay-tag">二沉池刮泥桥 &amp; PAC 加药间</div>
+                    </div>
+                    <div class="cam-foot">
+                      <span>CH-03 二沉池与加药间</span>
+                      <span class="cam-status warn-text">碳源罐余量 24%</span>
+                    </div>
+                  </div>
+
+                  <div class="cam-tile">
+                    <div class="cam-head">
+                      <span class="cam-live"><i class="dot-green"></i>LIVE · 萤石云</span>
+                      <span class="cam-meta">1080P · 环保留证</span>
+                    </div>
+                    <div class="cam-screen cam-screen-4">
+                      <span class="cam-reticle" aria-hidden="true"></span>
+                      <div class="cam-overlay-tag">规范化总排放口 · 水体清澈达标</div>
+                    </div>
+                    <div class="cam-foot">
+                      <span>CH-04 达标排放口</span>
+                      <span class="cam-status">COD 142.6 mg/L</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tab 5: 真实电子运营台账（对齐 LedgerView.vue） -->
+              <div class="app-pane" data-app-pane="ledger">
+                <div class="pane-head">
+                  <div>
+                    <div class="pane-title">养殖污水运营电子台账（人工化验 · 药剂电耗 · 修订留痕）</div>
+                    <div class="pane-sub">超过 3 天历史行自动只读防篡改 · 支持自定义列与一键导出 CSV</div>
+                  </div>
+                  <span class="isa-badge isa-ok">2026年12月</span>
+                </div>
+                <div class="ledger-toolbar">
+                  <div class="ledger-toolbar-left">
+                    <span class="ledger-pill">‹ 2026-12 ›</span>
+                    <span class="ledger-pill">全部列</span>
+                    <span class="ledger-pill">水质快检</span>
+                    <span class="ledger-pill">药剂与电耗</span>
+                  </div>
+                  <div class="ledger-toolbar-right">
+                    <span class="ledger-pill is-lock">🔒 3天历史已锁定</span>
+                    <span class="ledger-pill">修订留痕</span>
+                    <span class="ledger-pill">⬇ 导出 CSV</span>
+                  </div>
+                </div>
+                <div class="ledger-table-wrap">
+                  <table class="ledger-table">
+                    <thead>
+                      <tr>
+                        <th>日期</th>
+                        <th>化验 COD</th>
+                        <th>化验氨氮</th>
+                        <th>SV30</th>
+                        <th>PAC 耗量</th>
+                        <th>碳源耗量</th>
+                        <th>状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr class="row-locked">
+                        <td>12-10</td><td>138 mg/L</td><td>41.2 mg/L</td><td>27%</td><td>45 kg</td><td>60 kg</td>
+                        <td><span class="ledger-status-lock">🔒 已归档</span></td>
+                      </tr>
+                      <tr class="row-locked">
+                        <td>12-11</td><td>144 mg/L</td><td>42.8 mg/L</td><td>28%</td><td>48 kg</td><td>62 kg</td>
+                        <td><span class="ledger-status-lock">🔒 已归档</span></td>
+                      </tr>
+                      <tr>
+                        <td>12-13</td><td>141 mg/L</td><td>43.5 mg/L</td><td>28%</td><td>46 kg</td><td>65 kg</td>
+                        <td><span class="ledger-status-edit">可编辑</span></td>
+                      </tr>
+                      <tr class="row-today">
+                        <td><strong>12-14 (今日)</strong></td><td><strong>142 mg/L</strong></td><td><strong class="warn-text">46.8 mg/L</strong></td><td><strong>28%</strong></td><td><strong>50 kg</strong></td><td><strong>68 kg</strong></td>
+                        <td><span class="ledger-status-edit">✓ 已同步 AI</span></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. 右侧真实「河图 AI 运营助手」侧边工作台（可真实点击交互！） -->
+            <aside class="app-agent" aria-label="河图 AI 运营助手实时交互">
+              <div class="agent-head">
+                <div class="agent-title">
+                  <span class="agent-spark" aria-hidden="true">✦</span>
+                  <strong>河图 AI 运营助手</strong>
+                </div>
+                <span class="agent-mode-pill">实时工况联动</span>
+              </div>
+
+              <!-- 真实快捷提问按钮（可点击触发 AI 工具调用与回复） -->
+              <div class="agent-prompts">
+                <button type="button" class="prompt-chip is-active" data-agent-scenario="nh3">
+                  分析早间氨氮上升原因
+                </button>
+                <button type="button" class="prompt-chip" data-agent-scenario="card">
+                  生成曝气节能看板卡片
+                </button>
+                <button type="button" class="prompt-chip" data-agent-scenario="blower">
+                  排查 1# 风机与加药状态
+                </button>
+              </div>
+
+              <!-- 对话流 -->
+              <div class="agent-chat" id="agentChatBox">
+                <div class="msg-user" id="agentUserMsg">
+                  为什么今天早上出水氨氮涨到 46.8 mg/L 了？该怎么调？
+                </div>
+
+                <!-- 真实 Agent 工具调用过程胶囊 -->
+                <div class="agent-tools" id="agentToolsBox">
+                  <span class="tool-pill">✓ get_live_values(614点)</span>
+                  <span class="tool-pill">✓ get_active_alerts()</span>
+                  <span class="tool-pill">✓ search_kb("养殖污水氨氮")</span>
+                </div>
+
+                <!-- AI 结构化诊断回复 -->
+                <div class="msg-ai" id="agentAiMsg">
+                  <p><strong>诊断结论：</strong>06:30–08:10 猪舍清粪带来进水负荷骤增（+18%），好氧池溶解氧从 3.1 降至 <strong>2.65 mg/L</strong>，硝化反应略显不足。</p>
+                  <ul>
+                    <li>建议将 <strong>1# 罗茨风机</strong> 频率从 42.5 Hz 上调至 <strong>45.0 Hz</strong>（维持 DO 3.0–3.2 mg/L）；</li>
+                    <li>核查碳源加药罐（当前余量仅 <strong>24%</strong>），建议中午前补液。</li>
+                  </ul>
+                  <div class="agent-msg-actions">
+                    <button type="button" class="mini-act" id="agentCopyBtn">复制</button>
+                    <button type="button" class="mini-act" id="agentQuoteBtn">引用追问</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="agent-input-bar">
+                <span class="agent-input-placeholder">输入问题，支持划词引用或 @点位名称…</span>
+                <span class="agent-send-tag">Enter</span>
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        <!-- 关键能力指标条 -->
+        <div class="metrics-strip reveal-item">
+          <div class="metric-item">
+            <span class="metric-value">AI Agent</span>
+            <span class="metric-label">直连实时点位 · 台账 · 知识库</span>
+          </div>
+          <div class="metric-divider" aria-hidden="true"></div>
+          <div class="metric-item">
+            <span class="metric-value">15+ 品牌</span>
+            <span class="metric-label">国产 &amp; 国际 PLC 全协议直连</span>
+          </div>
+          <div class="metric-divider" aria-hidden="true"></div>
+          <div class="metric-item">
+            <span class="metric-value">5s / 1h</span>
+            <span class="metric-label">双轨按需采集 · 省 90% 4G 流量</span>
+          </div>
+          <div class="metric-divider" aria-hidden="true"></div>
+          <div class="metric-item">
+            <span class="metric-value">365 天</span>
+            <span class="metric-label">本地热存 + OSS 按月冷归档</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 重磅专区：河图 AI 运营助手深度能力拆解 -->
+    <section id="ai-agent" class="section section-alt">
+      <div class="container">
+        <div class="section-header reveal-item">
+          <span class="section-eyebrow">EMBEDDED AI OPS AGENT</span>
+          <h2 class="section-title">不是外挂聊天框，而是深入 SCADA 内核的 AI 运营助手</h2>
+          <p class="section-desc">
+            河图 AI 助手原生嵌入「总览」「监控」「数据分析」三大核心视图，具备真实工具调用能力（Function Calling），能读实时 PLC 数据、查 365 天曲线、看人工化验台账，并直接生成业务看板。
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card reveal-item">
+            <div class="ai-cap-badge">AGENT TOOL 01</div>
+            <h3>实时点位与报警上下文感知</h3>
+            <p>
+              提问无需手动抄数。AI 自动调用实时点位与活跃报警接口，结合当前站点 614 个测点与告警规则给出精准工艺诊断。
+            </p>
+          </article>
+
+          <article class="bento-card reveal-item">
+            <div class="ai-cap-badge">AGENT TOOL 02</div>
+            <h3>融合化验台账与工艺知识库</h3>
+            <p>
+              自动关联人工快检台账（SV30、镜检、药剂耗量）与养殖污水专属工艺知识库，在清粪冲击、氨氮抬头、污泥膨胀前给出处置方案。
+            </p>
+          </article>
+
+          <article class="bento-card reveal-item">
+            <div class="ai-cap-badge">AGENT TOOL 03</div>
+            <h3>一句话生成看板与多变量曲线</h3>
+            <p>
+              在总览或数据分析页说出“帮我配一张罗茨风机与溶解氧对比卡片”，AI 自动筛选测点、计算合理量程并生成草稿，一键应用上线。
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 重磅专区 2：养殖污水电子运营台账（真实刚需，环保迎检利器） -->
+    <section id="ledger" class="section">
+      <div class="container">
+        <div class="section-header reveal-item">
+          <span class="section-eyebrow">DIGITAL OPERATIONS LEDGER</span>
+          <h2 class="section-title">电子化养殖污水运营台账，彻底告别纸质记录与迎检焦虑</h2>
+          <p class="section-desc">
+            在线仪表看实时，站内化验与药剂成本看台账。河图内置完整的企业级电子台账系统，兼顾一线录入效率与环保监管防篡改要求，并直接喂给 AI 助手做工艺分析。
+          </p>
+        </div>
+
+        <div class="ledger-section-grid reveal-item">
+          <div class="ledger-showcase-card">
+            <div class="ledger-toolbar">
+              <div class="ledger-toolbar-left">
+                <span class="ledger-pill">‹ 2026年12月 ›</span>
+                <span class="ledger-pill">分组：水质快检 / 药剂电耗 / 巡检</span>
+              </div>
+              <div class="ledger-toolbar-right">
+                <span class="ledger-pill is-lock">🔒 超过 3 天自动只读</span>
+                <span class="ledger-pill">⚙ 自定义台账列</span>
+                <span class="ledger-pill">⬇ 一键导出 CSV</span>
+              </div>
+            </div>
+
+            <div class="ledger-table-wrap">
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th>日期</th>
+                    <th>人工 COD</th>
+                    <th>人工氨氮</th>
+                    <th>SV30</th>
+                    <th>PAC / 碳源</th>
+                    <th>当日电耗</th>
+                    <th>归档状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="row-locked">
+                    <td>2026-12-09</td><td>136 mg/L</td><td>39.8 mg/L</td><td>26%</td><td>44 / 58 kg</td><td>312 kWh</td>
+                    <td><span class="ledger-status-lock">🔒 只读锁定</span></td>
+                  </tr>
+                  <tr class="row-locked">
+                    <td>2026-12-10</td><td>138 mg/L</td><td>41.2 mg/L</td><td>27%</td><td>45 / 60 kg</td><td>318 kWh</td>
+                    <td><span class="ledger-status-lock">🔒 只读锁定</span></td>
+                  </tr>
+                  <tr>
+                    <td>2026-12-13</td><td>141 mg/L</td><td>43.5 mg/L</td><td>28%</td><td>46 / 65 kg</td><td>326 kWh</td>
+                    <td><span class="ledger-status-edit">值班可填报</span></td>
+                  </tr>
+                  <tr class="row-today">
+                    <td><strong>2026-12-14</strong></td><td><strong>142 mg/L</strong></td><td><strong class="warn-text">46.8 mg/L</strong></td><td><strong>28%</strong></td><td><strong>50 / 68 kg</strong></td><td><strong>342 kWh</strong></td>
+                    <td><span class="ledger-status-edit">✓ AI 已关联</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="ledger-audit-log">
+              <div class="audit-head">修订留痕审计日志（环保迎检可追溯）</div>
+              <div class="audit-item">
+                <span><strong>管理员 · 张工</strong> 解锁并更正 12-10「人工氨氮」</span>
+                <span class="audit-diff">40.1 → 41.2 mg/L（复测校准）</span>
+              </div>
+              <div class="audit-item">
+                <span><strong>值班员 · 李师傅</strong> 填报 12-14「PAC / 碳源耗量」</span>
+                <span class="audit-diff">50 / 68 kg · 自动同步 AI 余量预测</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="side-feature-stack">
+            <div class="mini-feature-card">
+              <span class="panel-tag">ANTI-TAMPER &amp; AUDIT</span>
+              <h4>3 天历史锁定 + 完整修订留痕</h4>
+              <p>超过 3 天的历史台账默认只读防误改；仅管理员可解锁更正，且强制记录修改人、时间、原值与新值，环保督察有据可查。</p>
+            </div>
+            <div class="mini-feature-card">
+              <span class="panel-tag">CUSTOM COLUMNS</span>
+              <h4>台账列与分组按站自定义</h4>
+              <p>不同养殖场工艺不同（猪场黑膜/UASB/A/O），管理员可随时增删化验指标、药剂种类与电表列，无需二次开发。</p>
+            </div>
+            <div class="mini-feature-card">
+              <span class="panel-tag">SENSOR × LEDGER × AI</span>
+              <h4>人工快检与在线仪交叉互校</h4>
+              <p>自动比对人工快检与 HJ 212 在线仪数据，及时发现探头漂移；AI 助手直接结合近 7 天药剂台账估算加药罐剩余可用时长。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 核心亮点大戏：DWG 图纸 + PLC 点表 → AI 一键生成 SCADA 组态（左右对照，一眼秒懂） -->
+    <section id="ai-dwg" class="section section-alt">
+      <div class="container">
+        <div class="section-header reveal-item">
+          <span class="section-eyebrow">AI AUTOGENERATE · DWG TO SCADA</span>
+          <h2 class="section-title">扔进去一张 CAD 施工图，直接吐出能用的 SCADA 画面</h2>
+          <p class="section-desc">
+            传统做一套污水站组态，工程师要对照图纸画一周、再一个个手工绑几百个 PLC 点位。在河图里，上传现场原有的 DWG 工艺图和 PLC 点表，AI 自动识图、自动连线、直接上线。
+          </p>
+        </div>
+
+        <div class="dwg-workbench reveal-item" id="dwgWorkbench" data-state="ready">
+          <!-- 左栏：输入（施工院原有的 CAD 图纸 + PLC 点表） -->
+          <div class="wb-col wb-input">
+            <div class="wb-col-head">
+              <span class="wb-step-tag">输入 · 现场已有资料</span>
+              <span class="wb-file-pill">猪场AO工艺图.dwg</span>
+            </div>
+
+            <!-- 正宗 AutoCAD Model Space 纯黑底 + 多图层分色 + 尺寸线 + P&ID 符号 + 标题栏 DWG 图纸 -->
+            <div class="cad-preview cad-autocad">
+              <svg viewBox="0 0 460 228" class="cad-svg" role="img" aria-label="正宗 AutoCAD DWG 养殖污水 A/O 工艺施工图">
+                <defs>
+                  <!-- AutoCAD 45° 混凝土剖面斜线填充 -->
+                  <pattern id="cadHatch" width="6" height="6" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+                    <line x1="0" y1="0" x2="0" y2="6" stroke="rgba(148,163,184,0.38)" stroke-width="0.8"/>
+                  </pattern>
+                </defs>
+                <!-- Model Space 经典纯黑底 + 外图框/内图框 -->
+                <rect width="460" height="228" fill="#07090d"/>
+                <rect x="5" y="5" width="450" height="218" fill="none" stroke="#64748b" stroke-width="0.8"/>
+                <rect x="9" y="9" width="442" height="210" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+                <!-- 图框坐标刻度 -->
+                <g fill="#64748b" font-size="6.5" font-family="ui-monospace, monospace">
+                  <text x="64" y="16" text-anchor="middle">1</text>
+                  <text x="164" y="16" text-anchor="middle">2</text>
+                  <text x="274" y="16" text-anchor="middle">3</text>
+                  <text x="384" y="16" text-anchor="middle">4</text>
+                  <text x="14" y="64">A</text>
+                  <text x="14" y="132">B</text>
+                  <text x="14" y="196">C</text>
+                </g>
+
+                <!-- CAD 尺寸标注线（经典黄色图层 DIM） -->
+                <g stroke="#eab308" stroke-width="0.65" fill="#fde047" font-size="7" font-family="ui-monospace, monospace">
+                  <line x1="28" y1="28" x2="404" y2="28"/>
+                  <line x1="28" y1="23" x2="28" y2="33"/><line x1="102" y1="23" x2="102" y2="33"/>
+                  <line x1="194" y1="23" x2="194" y2="33"/><line x1="304" y1="23" x2="304" y2="33"/>
+                  <line x1="404" y1="23" x2="404" y2="33"/>
+                  <text x="65" y="25" text-anchor="middle" stroke="none">6,200</text>
+                  <text x="148" y="25" text-anchor="middle" stroke="none">6,800</text>
+                  <text x="249" y="25" text-anchor="middle" stroke="none">8,500</text>
+                  <text x="354" y="25" text-anchor="middle" stroke="none">6,500</text>
+                </g>
+
+                <!-- CAD 管路图层：绿色污水管 / 青色曝气管 / 黄色污泥回流管 / 蓝色清水管 -->
+                <!-- 污水主工艺管 (GREEN) -->
+                <path d="M 65 104 V 54 H 134 V 74 M 194 98 H 214 M 304 98 H 328" fill="none" stroke="#22c55e" stroke-width="1.4"/>
+                <polygon points="104,51 110,54 104,57" fill="#22c55e"/>
+                <text x="100" y="49" text-anchor="middle" fill="#4ade80" font-size="6.5" font-family="ui-monospace, monospace">DN150 提升管</text>
+
+                <!-- 曝气管 (CYAN) + 罗茨风机 P&ID 圆符 -->
+                <circle cx="259" cy="48" r="9" fill="#07090d" stroke="#06b6d4" stroke-width="1.2"/>
+                <text x="259" y="50.5" text-anchor="middle" fill="#22d3ee" font-size="6.5" font-weight="700">B-01</text>
+                <path d="M 259 57 V 134 M 226 134 H 292" fill="none" stroke="#06b6d4" stroke-width="1.2"/>
+                <text x="292" y="50" fill="#22d3ee" font-size="6.5">DN100 曝气</text>
+
+                <!-- 达标出水管 + 电动蝶阀蝴蝶结符号 (BLUE) -->
+                <path d="M 404 94 H 442" fill="none" stroke="#38bdf8" stroke-width="1.4"/>
+                <polygon points="416,89 422,94 416,99" fill="none" stroke="#38bdf8" stroke-width="1"/>
+                <polygon points="428,89 422,94 428,99" fill="none" stroke="#38bdf8" stroke-width="1"/>
+                <text x="422" y="85" text-anchor="middle" fill="#7dd3fc" font-size="6">V-01</text>
+
+                <!-- 污泥回流管 RAS：二沉池底 → 污泥回流泵 P-02（向左回流）→ 缺氧池 A (YELLOW) -->
+                <path d="M 366 154 V 184 H 158 V 144" fill="none" stroke="#eab308" stroke-width="1.2" stroke-dasharray="5 2.5"/>
+                <circle cx="259" cy="184" r="8" fill="#07090d" stroke="#eab308" stroke-width="1.1"/>
+                <polygon points="262,180 254,184 262,188" fill="none" stroke="#eab308" stroke-width="0.9"/>
+                <text x="259" y="199" text-anchor="middle" fill="#fde047" font-size="6.5" font-family="ui-monospace, monospace">P-02 污泥回流 RAS (DN80 → A池)</text>
+
+                <!-- 4 座混凝土双线剖面池体 (WHITE WALL + HATCH) -->
+                <!-- 1. 集水/调节池 -->
+                <g transform="translate(28, 74)">
+                  <rect x="0" y="0" width="74" height="70" fill="url(#cadHatch)" stroke="#e2e8f0" stroke-width="1.2"/>
+                  <rect x="5" y="0" width="64" height="65" fill="#07090d" stroke="#94a3b8" stroke-width="0.9"/>
+                  <line x1="5" y1="24" x2="69" y2="24" stroke="#38bdf8" stroke-width="0.8" stroke-dasharray="4 2"/>
+                  <polygon points="56,24 53,19 59,19" fill="none" stroke="#38bdf8" stroke-width="0.8"/>
+                  <text x="37" y="42" text-anchor="middle" fill="#f1f5f9" font-size="8.5">集水/调节池</text>
+                  <circle cx="37" cy="54" r="6" fill="none" stroke="#22c55e" stroke-width="1"/>
+                  <text x="37" y="56.5" text-anchor="middle" fill="#4ade80" font-size="5.5">P-01</text>
+                </g>
+
+                <!-- 2. 缺氧池 (A池) -->
+                <g transform="translate(120, 74)">
+                  <rect x="0" y="0" width="74" height="70" fill="url(#cadHatch)" stroke="#e2e8f0" stroke-width="1.2"/>
+                  <rect x="5" y="0" width="64" height="65" fill="#07090d" stroke="#94a3b8" stroke-width="0.9"/>
+                  <line x1="5" y1="22" x2="69" y2="22" stroke="#38bdf8" stroke-width="0.8" stroke-dasharray="4 2"/>
+                  <text x="37" y="42" text-anchor="middle" fill="#f1f5f9" font-size="8.5">缺氧池(A)</text>
+                  <text x="37" y="56" text-anchor="middle" fill="#94a3b8" font-size="6.5">M-01 搅拌机</text>
+                </g>
+
+                <!-- 3. 好氧曝气池 (O池) -->
+                <g transform="translate(214, 74)">
+                  <rect x="0" y="0" width="90" height="70" fill="url(#cadHatch)" stroke="#e2e8f0" stroke-width="1.2"/>
+                  <rect x="5" y="0" width="80" height="65" fill="#07090d" stroke="#94a3b8" stroke-width="0.9"/>
+                  <line x1="5" y1="20" x2="85" y2="20" stroke="#38bdf8" stroke-width="0.8" stroke-dasharray="4 2"/>
+                  <text x="45" y="42" text-anchor="middle" fill="#f1f5f9" font-size="8.5">好氧曝气池(O)</text>
+                  <circle cx="72" cy="12" r="6.5" fill="#07090d" stroke="#22d3ee" stroke-width="0.9"/>
+                  <text x="72" y="14.5" text-anchor="middle" fill="#22d3ee" font-size="5.5">DO</text>
+                </g>
+
+                <!-- 4. 锥底二沉池 -->
+                <g transform="translate(328, 74)">
+                  <polygon points="0,0 76,0 76,54 48,80 28,80 0,54" fill="url(#cadHatch)" stroke="#e2e8f0" stroke-width="1.2"/>
+                  <polygon points="5,0 71,0 71,52 46,75 30,75 5,52" fill="#07090d" stroke="#94a3b8" stroke-width="0.9"/>
+                  <line x1="38" y1="0" x2="38" y2="62" stroke="#cbd5e1" stroke-width="0.9"/>
+                  <line x1="16" y1="54" x2="60" y2="54" stroke="#cbd5e1" stroke-width="0.9"/>
+                  <text x="38" y="34" text-anchor="middle" fill="#f1f5f9" font-size="8.5">锥底二沉池</text>
+                </g>
+
+                <!-- 右下角正宗 CAD 工程标题栏 (Title Block) -->
+                <g transform="translate(318, 174)" font-family="ui-monospace, monospace">
+                  <rect width="133" height="45" fill="#07090d" stroke="#cbd5e1" stroke-width="0.9"/>
+                  <line x1="0" y1="15" x2="133" y2="15" stroke="#64748b" stroke-width="0.7"/>
+                  <line x1="0" y1="30" x2="133" y2="30" stroke="#64748b" stroke-width="0.7"/>
+                  <line x1="68" y1="15" x2="68" y2="45" stroke="#64748b" stroke-width="0.7"/>
+                  <text x="5" y="10.5" fill="#e2e8f0" font-size="6.8" font-weight="700">养殖污水 A/O 工艺 P&amp;ID</text>
+                  <text x="5" y="25" fill="#94a3b8" font-size="6">图号: HT-AO-01</text>
+                  <text x="72" y="25" fill="#94a3b8" font-size="6">比例: 1:100</text>
+                  <text x="5" y="39.5" fill="#4ade80" font-size="6">图层: TANK/PIPE</text>
+                  <text x="72" y="39.5" fill="#38bdf8" font-size="6">格式: DWG R2018</text>
+                </g>
+              </svg>
+            </div>
+
+            <!-- 附带真实 PLC 点表摘要 -->
+            <div class="plc-sheet">
+              <div class="plc-sheet-head">
+                <span>配套点表 · 汇川_信捷_HJ212点表.xlsx</span>
+                <span class="sheet-count">共 614 点</span>
+              </div>
+              <div class="plc-rows">
+                <div><code>D100</code><span>汇川 H5U</span><em>调节池液位</em></div>
+                <div><code>M20 / D204</code><span>信捷 XD5</span><em>1#罗茨风机启停/频率</em></div>
+                <div><code>HJ212-01</code><span>环保在线仪</span><em>出水 COD / 氨氮</em></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 中间：AI 转换操作区 -->
+          <div class="wb-middle">
+            <div class="wb-ai-core">
+              <div class="wb-ai-icon" aria-hidden="true">AI</div>
+              <div class="wb-steps" id="wbSteps">
+                <div class="wb-step-item is-done" data-wb-step="1">① 识别池体与管网</div>
+                <div class="wb-step-item is-done" data-wb-step="2">② 自动绑定 PLC 点位</div>
+                <div class="wb-step-item is-done" data-wb-step="3">③ 生成可交互组态</div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm wb-run-btn" id="runDwgConvertBtn">
+                重新演练生成过程
+              </button>
+            </div>
+          </div>
+
+          <!-- 右栏：输出（直接生成的实时可运行中文 SCADA 画面） -->
+          <div class="wb-col wb-output">
+            <div class="wb-col-head">
+              <span class="wb-step-tag wb-tag-ok">输出 · 18 秒直接上线</span>
+              <span class="wb-live-pill" id="wbOutputStatus">● 实时运行中（可点击控风机）</span>
+            </div>
+
+            <div class="wb-result-canvas" id="wbResultCanvas">
+              <div class="wb-kpis">
+                <div><span>调节池液位</span><strong>3.2 m</strong></div>
+                <div><span>好氧池 DO</span><strong id="wbDoVal">2.65 mg/L</strong></div>
+                <div><span>出水 COD</span><strong class="ok">142.6 mg/L</strong></div>
+                <div><span>出水氨氮</span><strong class="warn">46.8 mg/L</strong></div>
+              </div>
+
+              <svg viewBox="0 0 430 164" class="wb-live-svg hetu-svg-stage" role="img" aria-label="AI 自动生成的河图原厂专业 SCADA 工业控件组态">
+                <!-- 原厂工业管路 -->
+                <path d="M 88 94 H 116 M 184 94 H 210 M 300 94 H 326" fill="none" stroke="var(--pipe-sewage)" stroke-width="5"/>
+                <path d="M 88 94 H 116 M 184 94 H 210 M 300 94 H 326" fill="none" stroke="var(--pipe-sewage-dash)" stroke-width="1.8" class="pipe-dash-fwd"/>
+                <path d="M 255 46 V 126" fill="none" stroke="var(--pipe-air)" stroke-width="4"/>
+                <path d="M 255 46 V 126" fill="none" stroke="var(--pipe-air-dash)" stroke-width="1.6" class="pipe-dash-fwd" id="wbAirFlow"/>
+                <path d="M 364 132 V 150 H 150 V 132" fill="none" stroke="var(--pipe-sludge)" stroke-width="3.6"/>
+                <path d="M 364 132 V 150 H 150 V 132" fill="none" stroke="var(--pipe-sludge-dash)" stroke-width="1.4" class="pipe-dash-fwd"/>
+                <!-- 回流泵符号（与左栏 P-02 一一对应） -->
+                <circle cx="255" cy="150" r="7" fill="var(--bg-card)" stroke="var(--ok)" stroke-width="1.5"/>
+                <circle cx="255" cy="150" r="4" fill="none" stroke="var(--ok)" stroke-width="1.5" stroke-dasharray="3 2" class="anim-spin-fast"/>
+
+                <!-- 调节池 + 潜污泵 -->
+                <g transform="translate(18, 60)">
+                  <rect x="2" y="2" width="68" height="68" rx="2" fill="var(--concrete-fill)"/>
+                  <rect x="4" y="24" width="64" height="44" fill="url(#hetuSewageV)" opacity="0.82"/>
+                  <path d="M2 2 L2 70 L70 70 L70 2" fill="none" stroke="var(--concrete-wall)" stroke-width="2.6"/>
+                  <text x="36" y="16" text-anchor="middle" fill="#e2e8f0" font-size="8.5" font-weight="700">调节池 3.2m</text>
+                  <circle cx="36" cy="50" r="7" fill="var(--bg-card)" stroke="var(--ok)" stroke-width="1.5"/>
+                  <circle cx="36" cy="50" r="4" fill="none" stroke="var(--ok)" stroke-width="1.6" stroke-dasharray="3 2" class="anim-spin-fast"/>
+                </g>
+
+                <!-- 缺氧池 (A池) + 潜水搅拌机（接收二沉池污泥回流） -->
+                <g transform="translate(116, 60)">
+                  <rect x="2" y="2" width="66" height="68" rx="2" fill="var(--concrete-fill)"/>
+                  <rect x="4" y="22" width="62" height="46" fill="url(#hetuSludgeV)" opacity="0.6"/>
+                  <path d="M2 2 L2 70 L68 70 L68 2" fill="none" stroke="var(--concrete-wall)" stroke-width="2.4"/>
+                  <text x="35" y="16" text-anchor="middle" fill="#e2e8f0" font-size="8.5" font-weight="700">缺氧池(A)</text>
+                  <rect x="14" y="40" width="20" height="11" rx="3" fill="url(#hetuMetalV)" stroke="var(--ok)" stroke-width="1.3"/>
+                  <g class="anim-spin-fast">
+                    <ellipse cx="40" cy="42" rx="1.8" ry="4.5" fill="var(--ok)"/>
+                    <ellipse cx="40" cy="50" rx="1.8" ry="4.5" fill="var(--ok)"/>
+                  </g>
+                </g>
+
+                <!-- 三叶罗茨风机（可真实启停动画！） -->
+                <g transform="translate(222, 8)">
+                  <rect x="4" y="2" width="58" height="32" rx="16" fill="var(--bg-card)" stroke="var(--ok)" stroke-width="1.8" id="wbBlowerBody"/>
+                  <g class="anim-spin-origin-cw" style="transform-origin: 22px 18px;" id="wbRotorL">
+                    <ellipse cx="22" cy="13" rx="2.8" ry="6" fill="var(--ok)"/>
+                    <ellipse cx="22" cy="13" rx="2.8" ry="6" fill="var(--ok)" transform="rotate(120 22 18)"/>
+                    <ellipse cx="22" cy="13" rx="2.8" ry="6" fill="var(--ok)" transform="rotate(240 22 18)"/>
+                  </g>
+                  <g class="anim-spin-origin-ccw" style="transform-origin: 44px 18px;" id="wbRotorR">
+                    <ellipse cx="44" cy="13" rx="2.8" ry="6" fill="var(--ok)" transform="rotate(60 44 18)"/>
+                    <ellipse cx="44" cy="13" rx="2.8" ry="6" fill="var(--ok)" transform="rotate(180 44 18)"/>
+                    <ellipse cx="44" cy="13" rx="2.8" ry="6" fill="var(--ok)" transform="rotate(300 44 18)"/>
+                  </g>
+                  <text x="68" y="21" fill="#38bdf8" font-size="8.5" font-weight="700" id="wbBlowerHz">42.5 Hz</text>
+                </g>
+
+                <!-- 好氧曝气池 + 微孔曝气盘 -->
+                <g transform="translate(210, 60)">
+                  <rect x="2" y="2" width="88" height="68" rx="2" fill="var(--concrete-fill)"/>
+                  <rect x="4" y="18" width="84" height="50" fill="url(#hetuWaterV)" opacity="0.6"/>
+                  <line x1="12" y1="62" x2="78" y2="62" stroke="var(--pipe-air)" stroke-width="2.6"/>
+                  <g id="wbBubbles">
+                    <circle cx="24" cy="54" r="1.6" fill="#e0f2fe" class="bubble-a"/>
+                    <circle cx="45" cy="56" r="1.8" fill="#e0f2fe" class="bubble-b"/>
+                    <circle cx="66" cy="54" r="1.6" fill="#e0f2fe" class="bubble-c"/>
+                  </g>
+                  <path d="M2 2 L2 70 L90 70 L90 2" fill="none" stroke="var(--water-hi)" stroke-width="2.4"/>
+                  <text x="46" y="15" text-anchor="middle" fill="#f1f5f9" font-size="8.5" font-weight="700">好氧曝气池</text>
+                  <text x="46" y="38" text-anchor="middle" fill="#34d399" font-size="8" font-weight="700" id="wbBlowerState">● 1#风机运行</text>
+                </g>
+
+                <!-- 锥底沉淀池 + 刮泥机 -->
+                <g transform="translate(326, 60)">
+                  <polygon points="2,2 76,2 76,50 52,70 26,70 2,50" fill="var(--concrete-fill)" stroke="var(--concrete-wall)" stroke-width="2.4"/>
+                  <polygon points="10,48 68,48 51,68 27,68" fill="url(#hetuSludgeV)" opacity="0.8"/>
+                  <line x1="39" y1="2" x2="39" y2="56" stroke="var(--ok)" stroke-width="1.6"/>
+                  <g class="anim-scraper-3d"><line x1="18" y1="54" x2="60" y2="54" stroke="var(--ok)" stroke-width="2"/></g>
+                  <text x="39" y="18" text-anchor="middle" fill="#e2e8f0" font-size="8.5" font-weight="700">锥底二沉池</text>
+                  <text x="39" y="34" text-anchor="middle" fill="#34d399" font-size="7.5">HJ212 达标</text>
+                </g>
+              </svg>
+
+              <!-- 底部真实可点的交互控风机条，证明生成的组态是“活的” -->
+              <div class="wb-live-ctrl">
+                <span>1# 罗茨风机远程调频（已绑定信捷 D204）：</span>
+                <div class="wb-ctrl-btns">
+                  <button type="button" class="wb-hz-btn is-active" data-set-hz="42.5" data-set-do="2.65">42.5 Hz</button>
+                  <button type="button" class="wb-hz-btn" data-set-hz="45.0" data-set-do="3.12">45.0 Hz（AI推荐）</button>
+                  <button type="button" class="wb-hz-btn" data-set-hz="0.0" data-set-do="1.40">停机</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 国产 PLC 全系直连 × 工业多协议 × 养殖污水 AI 引擎 -->
+    <section id="tech-stack" class="section">
+      <div class="container">
+        <div class="section-header reveal-item">
+          <span class="section-eyebrow">DOMESTIC PLC &amp; MULTI-PROTOCOL</span>
+          <h2 class="section-title">国产 PLC 全系通吃，彻底打通养殖污水老站改造</h2>
+          <p class="section-desc">
+            养殖场环保站设备品牌杂、现场潮湿腐蚀重、大多靠 4G 卡回传。河图内置多协议边缘采集驱动，零硬件更换即可快速接入。
+          </p>
+        </div>
+
+        <div class="tech-matrix">
+          <article class="tech-panel reveal-item">
+            <div class="panel-head">
+              <span class="panel-tag">DOMESTIC PLC ECOSYSTEM</span>
+              <h3>重点适配国内主流 PLC 厂家</h3>
+              <p>原生驱动 + 4G DTU 透传 + 串口服务器混合接入，点表模板跨养殖场一键复用。</p>
+            </div>
+
+            <div class="brand-group">
+              <div class="group-label">国产主力 PLC 品牌</div>
+              <div class="chip-cloud">
+                <span class="chip chip-highlight">汇川 Inovance</span>
+                <span class="chip chip-highlight">信捷 XINJE</span>
+                <span class="chip chip-highlight">台达 Delta</span>
+                <span class="chip chip-highlight">禾川 HCFA</span>
+                <span class="chip chip-highlight">永宏 FATEK</span>
+                <span class="chip chip-highlight">正泰 CHNT</span>
+                <span class="chip chip-highlight">雷赛 Leadshine</span>
+                <span class="chip chip-highlight">和利时 HollySys</span>
+              </div>
+            </div>
+
+            <div class="brand-group">
+              <div class="group-label">同步兼容国际品牌</div>
+              <div class="chip-cloud">
+                <span class="chip">西门子 S7-200 Smart / 1200 / 1500</span>
+                <span class="chip">三菱 FX / Q 系列</span>
+                <span class="chip">欧姆龙 Fins</span>
+                <span class="chip">施耐德 Modicon</span>
+              </div>
+            </div>
+
+            <div class="brand-group">
+              <div class="group-label">工业与环保标准协议</div>
+              <div class="chip-cloud">
+                <span class="chip chip-proto">HJ 212 环保国标在线仪</span>
+                <span class="chip chip-proto">Modbus RTU / TCP</span>
+                <span class="chip chip-proto">OPC UA</span>
+                <span class="chip chip-proto">MQTT / Sparkplug B</span>
+                <span class="chip chip-proto">S7 Protocol</span>
+                <span class="chip chip-proto">IEC 104</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="tech-panel reveal-item">
+            <div class="panel-head">
+              <span class="panel-tag">CLOUD-EDGE RELIABILITY</span>
+              <h3>双轨省流采集与金融级数据容灾</h3>
+              <p>专为偏远养殖场 4G 流量卡与环保长期追溯要求设计的云边架构。</p>
+            </div>
+
+            <div class="arch-flow">
+              <div class="arch-step">
+                <div class="arch-badge">现场边缘</div>
+                <div>
+                  <h4>4G DTU / 国产 PLC + 在线监测仪</h4>
+                  <p>稳定采集液位、COD、氨氮、总磷、风机电流与泵阀状态。</p>
+                </div>
+              </div>
+              <div class="arch-arrow" aria-hidden="true">↓</div>
+              <div class="arch-step arch-step-highlight">
+                <div class="arch-badge">双轨采集</div>
+                <div>
+                  <h4>无人观看 0 热请求 · 打开大屏 5 秒刷新</h4>
+                  <p>后台 1 小时冷归档保底历史完整，前端按订阅测点动态唤醒热轮询，4G 流量直降 90%+。</p>
+                </div>
+              </div>
+              <div class="arch-arrow" aria-hidden="true">↓</div>
+              <div class="arch-step">
+                <div class="arch-badge">安全与归档</div>
+                <div>
+                  <h4>365 天本地热存 + 阿里云 OSS 内网月归档</h4>
+                  <p>Passkey 无密码认证、控制指令全审计，PostgreSQL 周备 + 时序按月内网归档并定期演练恢复。</p>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 真实工程感时序曲线（可交互切 24H / 7D / 30D / 365D） + 多路视频融合 -->
+    <section id="analytics" class="section section-alt">
+      <div class="container">
+        <div class="section-header reveal-item">
+          <span class="section-eyebrow">TELEMETRY · VIDEO · LEDGER</span>
+          <h2 class="section-title">365 天环保曲线、多路视频与化验台账，一屏协同</h2>
+          <p class="section-desc">
+            无缝融合 Prometheus 365 天热数据、萤石云 / 华为 IVM 异构视频通道与站内人工快检台账，环保迎检与工艺调优一站搞定。
+          </p>
+        </div>
+
+        <div class="analytics-showcase reveal-item">
+          <div class="chart-card">
+            <div class="chart-card-head">
+              <div>
+                <strong>出水 COD / 氨氮趋势分析</strong>
+                <span class="chart-sub" id="rangeDesc">近 24 小时 · 识别早晚清粪负荷波峰</span>
+              </div>
+              <div class="range-pills" role="tablist" aria-label="时间跨度切换">
+                <button type="button" class="range-pill is-active" data-range="24h">24H</button>
+                <button type="button" class="range-pill" data-range="7d">7D</button>
+                <button type="button" class="range-pill" data-range="30d">30D</button>
+                <button type="button" class="range-pill" data-range="365d">365D</button>
+              </div>
+            </div>
+            <svg viewBox="0 0 640 210" class="chart-svg" id="trendChartSvg" role="img" aria-label="养殖污水历史趋势曲线">
+              <defs>
+                <linearGradient id="codFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="rgba(34,211,238,0.28)"/>
+                  <stop offset="100%" stop-color="rgba(34,211,238,0)"/>
+                </linearGradient>
+              </defs>
+              <line x1="36" y1="30" x2="620" y2="30" stroke="rgba(148,163,184,0.1)"/>
+              <line x1="36" y1="80" x2="620" y2="80" stroke="rgba(148,163,184,0.1)"/>
+              <line x1="36" y1="130" x2="620" y2="130" stroke="rgba(148,163,184,0.1)"/>
+              <line x1="36" y1="180" x2="620" y2="180" stroke="rgba(148,163,184,0.2)"/>
+              <path id="codAreaPath" d="M36 135 C120 125, 190 78, 270 84 C360 90, 440 120, 520 96 C570 84, 600 102, 620 98 L620 180 L36 180 Z" fill="url(#codFill)"/>
+              <path id="codLinePath" d="M36 135 C120 125, 190 78, 270 84 C360 90, 440 120, 520 96 C570 84, 600 102, 620 98" fill="none" stroke="#22d3ee" stroke-width="2.6"/>
+              <path id="nh3LinePath" d="M36 156 C120 150, 190 112, 270 118 C360 124, 440 144, 520 126 C570 118, 600 132, 620 128" fill="none" stroke="#10b981" stroke-width="2.2"/>
+            </svg>
+            <div class="chart-legend">
+              <span><i class="lg-dot cyan"></i>出水 COD (mg/L)</span>
+              <span><i class="lg-dot green"></i>出水氨氮 NH₃-N (mg/L)</span>
+              <span class="legend-right">数据来源：Prometheus 365d TSDB</span>
+            </div>
+          </div>
+
+          <div class="side-feature-stack">
+            <div class="mini-feature-card">
+              <span class="panel-tag">MULTI-VENDOR VIDEO</span>
+              <h4>萤石云 + 华为 IVM 异构视频统一看</h4>
+              <p>自动保活令牌与通道探活，实时查看曝气池泡沫、加药液位、排放口实景，不再切换多个厂商 App。</p>
+            </div>
+            <div class="mini-feature-card">
+              <span class="panel-tag">LAB LEDGER &amp; AUDIT</span>
+              <h4>化验室人工台账与全量审计</h4>
+              <p>记录 SV30、人工快检 COD/氨氮与药剂耗量，每次修改留痕，与传感器数据交叉校核防漂移。</p>
+            </div>
+            <div class="mini-feature-card">
+              <span class="panel-tag">PASSKEY &amp; AUTO-UPDATE</span>
+              <h4>生物识别登录与签名静默更新</h4>
+              <p>支持 WebAuthn Passkey 免密登录，跨平台 Windows / macOS 客户端内置 SHA-256 校验流式热更新。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 企业级定向交付（不提供公开下载） -->
+    <section id="enterprise" class="section">
+      <div class="container">
+        <div class="cta-panel reveal-item">
+          <div class="cta-glow" aria-hidden="true"></div>
+          <span class="section-eyebrow">PRIVATE ENTERPRISE DELIVERY</span>
+          <h2 class="cta-title">面向规模化养殖环保团队定向交付，暂不开放公开下载</h2>
+          <p class="cta-desc">
+            为保障工业控制系统与现场环保数据安全，河图 SCADA V2 桌面端仅面向合作养殖企业与环保运营单位提供专属签名安装包、国产 PLC 对接调试及私有化部署服务。
+          </p>
+          <div class="cta-actions">
+            <button type="button" class="btn btn-primary btn-lg" data-open-demo>
+              申请企业演示与授权
+            </button>
+            <button type="button" class="btn btn-ghost btn-lg" id="copyDomainBtn">
+              复制官网地址 hetu.xinhong.tech
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="./assets/logo.png" alt="河图 SCADA" width="24" height="24" loading="lazy" />
+        <span>Copyright © 2021 - 2026 武汉鸿鑫天 版权所有</span>
+      </div>
+      <div class="footer-meta">
+        <span>hetu.xinhong.tech</span>
+        <span aria-hidden="true">·</span>
+        <a
+          class="beian-link"
+          href="https://beian.miit.gov.cn/"
+          target="_blank"
+          rel="noopener noreferrer"
+          id="icpBeianLink"
+        >鄂ICP备2024056136号-1</a>
+        <span aria-hidden="true">·</span>
+        <span>仅限授权企业内部使用</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- 原生 light-dismiss 预约演示弹窗 -->
+  <dialog id="demoDialog" class="demo-dialog" closedby="any" aria-labelledby="demoDialogTitle">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <div class="dialog-title-wrap">
+          <img src="./assets/logo.png" alt="" width="28" height="28" aria-hidden="true" />
+          <h3 id="demoDialogTitle">预约河图 SCADA 养殖污水方案演示</h3>
+        </div>
+        <button type="button" class="dialog-close" id="closeDialogBtn" aria-label="关闭弹窗">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <p class="dialog-desc">
+        本系统为工业级私有化/定向授权软件，<strong>门户不提供公开安装包下载</strong>。如需现场功能演示、AI 运营助手体验或国产 PLC 接入评估，请留下联系信息对接新宏科技技术团队。
+      </p>
+
+      <div class="dialog-info-box">
+        <div class="info-row">
+          <span class="info-label">专注领域</span>
+          <span class="info-val">生猪 / 奶牛 / 家禽规模化养殖场污水处理站</span>
+        </div>
+        <div class="info-row">
+          <span class="info-label">PLC 兼容</span>
+          <span class="info-val">汇川 / 信捷 / 台达 / 禾川 / 西门子 + HJ 212</span>
+        </div>
+        <div class="info-row">
+          <span class="info-label">交付形态</span>
+          <span class="info-val">Windows x64 / macOS 原生桌面端 + 私有云后端</span>
+        </div>
+      </div>
+
+      <form id="demoForm" class="dialog-form">
+        <label class="field">
+          <span>养殖企业 / 环保站名称</span>
+          <input type="text" name="org" required minlength="2" maxlength="128" placeholder="例如：XX 现代农牧环保站" autocomplete="organization" />
+        </label>
+        <label class="field">
+          <span>联系人与方式</span>
+          <input type="text" name="contact" required minlength="3" maxlength="128" placeholder="姓名 + 手机号或企业邮箱" />
+        </label>
+        <label class="field">
+          <span>补充需求（可选）</span>
+          <textarea name="note" rows="2" maxlength="500" placeholder="例如：现场使用汇川/信捷 PLC，约 3 座万头猪场污水站"></textarea>
+        </label>
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-ghost" id="cancelDialogBtn">取消</button>
+          <button type="submit" class="btn btn-primary" id="submitLeadBtn">提交预约</button>
+        </div>
+      </form>
+
+      <div id="demoFeedback" class="dialog-feedback" hidden>
+        <p class="feedback-title" id="feedbackTitle">预约已提交并入库，技术团队将尽快与您联系</p>
+        <pre id="feedbackPreview" class="feedback-code"></pre>
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-primary" id="copySummaryBtn">复制回执</button>
+          <button type="button" class="btn btn-ghost" id="doneDialogBtn">完成</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./main.js" defer></script>
+</body>
+</html>

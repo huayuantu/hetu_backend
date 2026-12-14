@@ -190,3 +190,21 @@ class ScadaProcessGraph(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
+
+
+class PortalDemoLead(Base):
+    """官网门户（hetu.xinhong.tech）企业演示预约线索"""
+
+    __tablename__ = "portal_demo_lead"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    contact: Mapped[str] = mapped_column(String(128), nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    source_host: Mapped[str] = mapped_column(String(128), default="hetu.xinhong.tech", nullable=False)
+    client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="new", index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True, nullable=False
+    )

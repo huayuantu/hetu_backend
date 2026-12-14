@@ -13,6 +13,7 @@ from app.models.base import Base
 from app.models.v2_tables import (
     AuthPasskeyCredential,
     AuthRefreshSession,
+    PortalDemoLead,
     ScadaCommandAudit,
     ScadaProcessGraph,
     ScadaQueryPreset,
@@ -22,6 +23,7 @@ from app.models.v2_tables import (
 V2_MANAGED_TABLES = {
     AuthPasskeyCredential.__tablename__,
     AuthRefreshSession.__tablename__,
+    PortalDemoLead.__tablename__,
     ScadaCommandAudit.__tablename__,
     ScadaProcessGraph.__tablename__,
     ScadaQueryPreset.__tablename__,

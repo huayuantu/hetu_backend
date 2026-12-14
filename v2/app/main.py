@@ -1,10 +1,12 @@
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
 from app.core.redis import get_redis_client
@@ -15,6 +17,7 @@ from app.domains.alerts.router import router as alerts_router
 from app.domains.analytics.router import router as analytics_router
 from app.domains.auth.router import router as auth_router
 from app.domains.ledger.router import router as ledger_router
+from app.domains.portal.router import router as portal_router
 from app.domains.realtime.bridge import RedisDeltaBridge
 from app.domains.realtime.router import router as realtime_router
 from app.domains.scada.router import router as scada_router
@@ -45,6 +48,15 @@ app.include_router(platform_router)
 app.include_router(admin_router)
 app.include_router(updates_router)
 app.include_router(ai_router)
+app.include_router(portal_router)
+
+_PORTAL_STATIC_DIR = Path(__file__).resolve().parent / "domains" / "portal" / "static"
+if _PORTAL_STATIC_DIR.is_dir():
+    app.mount(
+        "/portal",
+        StaticFiles(directory=str(_PORTAL_STATIC_DIR), html=True),
+        name="portal",
+    )
 
 app.add_middleware(
     CORSMiddleware,
