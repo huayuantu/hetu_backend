@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -8,11 +9,34 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.redis import get_redis
+from app.domains.alerts.notifier import (
+    AlertChannelConfigIn,
+    AlertChannelOut,
+    AlertDeliveryLogOut,
+    AlertEventPayload,
+    delete_channel,
+    dispatch_alert_notifications,
+    get_channel_raw,
+    list_channels,
+    list_delivery_logs,
+    test_channel_delivery,
+    test_channel_draft,
+    upsert_channel,
+)
 from app.domains.auth.deps import get_current_user, require_admin
 from app.domains.realtime.hub import realtime_hub
-from app.models.existing import ScadaModule, ScadaNotify, ScadaRule, ScadaVariable, SysUser
+from app.models.existing import (
+    ScadaModule,
+    ScadaNotify,
+    ScadaRule,
+    ScadaSite,
+    ScadaVariable,
+    SysUser,
+)
 
 router = APIRouter(tags=["alerts"])
+_bg_notify_tasks: set[asyncio.Task[Any]] = set()
 
 
 class AlertItemOut(BaseModel):
@@ -357,6 +381,7 @@ async def delete_site_alert_rule(
 async def receive_alertmanager_webhook(
     payload: WebhookPayloadIn,
     db: Annotated[AsyncSession, Depends(get_db)],
+    redis: Annotated[Any, Depends(get_redis)],
     x_webhook_secret: Annotated[str | None, Header(alias="X-Webhook-Secret")] = None,
 ) -> dict[str, int]:
     """Alertmanager / 内部采集器 Webhook 去重接收（配置了 ALERT_WEBHOOK_SECRET 时强制校验密钥）"""
@@ -432,4 +457,113 @@ async def receive_alertmanager_webhook(
                 },
             )
 
+        # 异步派发外部告警通知渠道（邮件 / 企微 / 飞书），绝不阻塞 Webhook 响应
+        should_notify_external = (alert_status == "firing") or (alert_status == "resolved")
+        if should_notify_external:
+            site_name = f"站点 #{site_id}" if site_id > 0 else "全站"
+            if site_id > 0:
+                sname = (
+                    await db.execute(select(ScadaSite.name).where(ScadaSite.id == site_id))
+                ).scalar_one_or_none()
+                if sname:
+                    site_name = str(sname)
+            ev = AlertEventPayload(
+                fingerprint=ext_id,
+                site_id=site_id,
+                site_name=site_name,
+                status=alert_status,
+                level=level,
+                title=title,
+                content=content,
+                variable_name=str(alert.labels.get("variable_name") or ""),
+                occurred_at=now.strftime("%Y-%m-%d %H:%M:%S UTC"),
+            )
+            task = asyncio.create_task(dispatch_alert_notifications(redis, ev))
+            _bg_notify_tasks.add(task)
+            task.add_done_callback(_bg_notify_tasks.discard)
+
     return {"created": created, "updated": updated}
+
+
+# ─────────────────────────────────────────────────────────────
+# 外部告警通知渠道管理（邮件 SMTP / 企微 / 飞书）
+# ─────────────────────────────────────────────────────────────
+
+
+@router.get("/api/v2/alerts/channels", response_model=list[AlertChannelOut])
+async def get_alert_channels(
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> list[AlertChannelOut]:
+    return await list_channels(redis)
+
+
+@router.post(
+    "/api/v2/alerts/channels",
+    response_model=AlertChannelOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_alert_channel(
+    payload: AlertChannelConfigIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> AlertChannelOut:
+    return await upsert_channel(redis, payload)
+
+
+@router.post("/api/v2/alerts/channels/test-draft")
+async def test_alert_channel_draft(
+    payload: AlertChannelConfigIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+    channel_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    ok, message = await test_channel_draft(redis, payload, channel_id=channel_id)
+    return {"ok": ok, "message": message}
+
+
+@router.put("/api/v2/alerts/channels/{channel_id}", response_model=AlertChannelOut)
+async def update_alert_channel(
+    channel_id: str,
+    payload: AlertChannelConfigIn,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> AlertChannelOut:
+    existing = await get_channel_raw(redis, channel_id)
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert channel not found")
+    return await upsert_channel(redis, payload, channel_id=channel_id)
+
+
+@router.delete("/api/v2/alerts/channels/{channel_id}")
+async def remove_alert_channel(
+    channel_id: str,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> dict[str, bool]:
+    ok = await delete_channel(redis, channel_id)
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert channel not found")
+    return {"ok": True}
+
+
+@router.post("/api/v2/alerts/channels/{channel_id}/test")
+async def test_alert_channel(
+    channel_id: str,
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+) -> dict[str, Any]:
+    try:
+        ok, message = await test_channel_delivery(redis, channel_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return {"ok": ok, "message": message}
+
+
+@router.get("/api/v2/alerts/channels/logs", response_model=list[AlertDeliveryLogOut])
+async def get_alert_delivery_logs(
+    _user: Annotated[SysUser, Depends(require_admin)],
+    redis: Annotated[Any, Depends(get_redis)],
+    limit: int = Query(default=50, ge=1, le=100),
+) -> list[AlertDeliveryLogOut]:
+    return await list_delivery_logs(redis, limit=limit)
