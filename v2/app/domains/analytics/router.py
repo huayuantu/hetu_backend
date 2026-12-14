@@ -217,14 +217,23 @@ async def query_analytics_range(
             .all()
         )
         by_var_pts: dict[int, list[SeriesPointOut]] = defaultdict(list)
-        shift_hour = {"day": 8, "daily": 12, "night": 20}
+        legacy_shift_hm = {"day": (8, 0), "daily": (12, 0), "night": (20, 0)}
         for e in entry_rows:
             if e.value is None:
                 continue
-            hr = shift_hour.get(e.shift, 12)
+            raw_shift = (e.shift or "").strip()
+            if raw_shift in legacy_shift_hm:
+                hr, mn = legacy_shift_hm[raw_shift]
+            else:
+                parts = raw_shift.split(":")
+                if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                    hr = max(0, min(23, int(parts[0])))
+                    mn = max(0, min(59, int(parts[1])))
+                else:
+                    hr, mn = 12, 0
             ts = int(
                 datetime(
-                    e.entry_date.year, e.entry_date.month, e.entry_date.day, hr, 0, tzinfo=LOCAL_TZ
+                    e.entry_date.year, e.entry_date.month, e.entry_date.day, hr, mn, tzinfo=LOCAL_TZ
                 ).timestamp()
             )
             if not payload.start_time <= ts <= payload.end_time:

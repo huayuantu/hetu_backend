@@ -75,6 +75,8 @@ class UserAiConfigOut(LlmConfigOut):
     source: ConfigSource = "unconfigured"
     allow_fallback: bool = False
     daily_limit: int = 100
+    platform_configured: bool = False
+    platform_model: str = ""
 
 
 class LlmConfigUpdateIn(BaseModel):
@@ -333,22 +335,29 @@ async def save_llm_config(redis: Any, payload: LlmConfigUpdateIn) -> LlmRuntimeC
 
 
 async def get_ai_policy(redis: Any) -> AiPolicyOut:
-    daily_limit = 100
+    platform_cfg = await get_llm_config(redis)
+    platform_configured = bool(
+        platform_cfg.base_url and platform_cfg.model and platform_cfg.api_key.strip()
+    )
+    daily_limit = 0
+    allow_fallback = platform_configured
     raw = await redis.get(AI_POLICY_REDIS_KEY)
     if raw:
         try:
             text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
             data = json.loads(text)
-            raw_limit = data.get("daily_limit", 100)
+            if isinstance(data.get("allow_fallback"), bool):
+                allow_fallback = bool(data["allow_fallback"])
+            raw_limit = data.get("daily_limit", 0)
             if isinstance(raw_limit, int) and 0 <= raw_limit <= 10000:
                 daily_limit = raw_limit
         except (ValueError, TypeError):
             pass
     return AiPolicyOut(
-        allow_fallback=False,
+        allow_fallback=allow_fallback,
         daily_limit=daily_limit,
-        platform_configured=False,
-        platform_model="",
+        platform_configured=platform_configured,
+        platform_model=platform_cfg.model if platform_configured else "",
     )
 
 
@@ -357,7 +366,7 @@ async def save_ai_policy(redis: Any, payload: AiPolicyUpdateIn) -> AiPolicyOut:
         AI_POLICY_REDIS_KEY,
         json.dumps(
             {
-                "allow_fallback": False,
+                "allow_fallback": bool(payload.allow_fallback),
                 "daily_limit": int(payload.daily_limit),
             }
         ),
@@ -413,6 +422,10 @@ async def resolve_user_llm_config(
     personal = await get_user_personal_llm_config(redis, user_id)
     if personal and personal.base_url and personal.model and personal.api_key:
         return personal, "personal", policy
+    if policy.allow_fallback and policy.platform_configured:
+        platform_cfg = await get_llm_config(redis)
+        if platform_cfg.base_url and platform_cfg.model and platform_cfg.api_key.strip():
+            return platform_cfg, "platform", policy
     if personal:
         return personal, "unconfigured", policy
     return (
@@ -454,6 +467,8 @@ async def get_user_ai_config_out(redis: Any, user_id: int) -> UserAiConfigOut:
         source=source,
         allow_fallback=policy.allow_fallback,
         daily_limit=policy.daily_limit,
+        platform_configured=policy.platform_configured,
+        platform_model=policy.platform_model,
     )
 
 

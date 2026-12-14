@@ -181,17 +181,38 @@ async def _load_site_ledger_vars(db: AsyncSession, site_id: int) -> list[ScadaVa
     return rows
 
 
+def _shift_sort_minutes(shift: str) -> int:
+    """将班次或 HH:mm 时刻转为一天内的分钟数，兼容老数据 daily/day/night。"""
+    clean = (shift or "").strip()
+    if clean == "day":
+        return 8 * 60
+    if clean == "daily":
+        return 12 * 60
+    if clean == "night":
+        return 20 * 60
+    parts = clean.split(":")
+    if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+        hr = max(0, min(23, int(parts[0])))
+        mn = max(0, min(59, int(parts[1])))
+        return hr * 60 + mn
+    return 12 * 60
+
+
 @router.get("", response_model=LedgerSheetOut)
 async def get_ledger_sheet(
     site_id: int,
     _user: Annotated[SysUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     month: str = Query(default="", description="YYYY-MM，默认当月"),
-    shift_mode: str = Query(default="daily", description="daily | two"),
+    shift_mode: str = Query(default="all", description="all | daily | two"),
 ) -> LedgerSheetOut:
     target_month = month.strip() or date.today().strftime("%Y-%m")
     start_d, end_d = _parse_month(target_month)
-    shifts = ["daily"] if shift_mode == "daily" else ["day", "night"]
+    shifts: list[str] | None = None
+    if shift_mode == "daily":
+        shifts = ["daily"]
+    elif shift_mode == "two":
+        shifts = ["day", "night"]
 
     vars_list = await _load_site_ledger_vars(db, site_id)
     columns = [_col_from_var(v) for v in vars_list]
@@ -203,22 +224,27 @@ async def get_ledger_sheet(
     cell_audits: dict[str, LedgerAuditOut] = {}
 
     if var_ids:
+        entry_filters = [
+            ScadaManualEntry.site_id == site_id,
+            ScadaManualEntry.variable_id.in_(var_ids),
+            ScadaManualEntry.entry_date >= start_d,
+            ScadaManualEntry.entry_date <= end_d,
+        ]
+        if shifts is not None:
+            entry_filters.append(ScadaManualEntry.shift.in_(shifts))
         entry_rows = list(
             (
                 await db.execute(
                     select(ScadaManualEntry)
-                    .where(
-                        ScadaManualEntry.site_id == site_id,
-                        ScadaManualEntry.variable_id.in_(var_ids),
-                        ScadaManualEntry.entry_date >= start_d,
-                        ScadaManualEntry.entry_date <= end_d,
-                        ScadaManualEntry.shift.in_(shifts),
-                    )
+                    .where(*entry_filters)
                     .order_by(ScadaManualEntry.entry_date.asc(), ScadaManualEntry.id.asc())
                 )
             )
             .scalars()
             .all()
+        )
+        entry_rows.sort(
+            key=lambda e: (e.entry_date, _shift_sort_minutes(e.shift), e.id)
         )
         entries = [
             LedgerEntryOut(
@@ -308,7 +334,7 @@ async def batch_upsert_ledger(
     saved = 0
     deleted = 0
     audited = 0
-    latest_numeric: dict[int, tuple[date, float]] = {}
+    latest_numeric: dict[int, tuple[date, int, float]] = {}
 
     today = date.today()
     for cell in payload.cells:
@@ -428,9 +454,14 @@ async def batch_upsert_ledger(
                 audited += 1
 
         if cell.value is not None:
-            prev_pair = latest_numeric.get(cell.variable_id)
-            if prev_pair is None or cell.entry_date >= prev_pair[0]:
-                latest_numeric[cell.variable_id] = (cell.entry_date, float(cell.value))
+            curr_order = (cell.entry_date, _shift_sort_minutes(cell.shift))
+            prev_triple = latest_numeric.get(cell.variable_id)
+            if prev_triple is None or curr_order >= (prev_triple[0], prev_triple[1]):
+                latest_numeric[cell.variable_id] = (
+                    cell.entry_date,
+                    _shift_sort_minutes(cell.shift),
+                    float(cell.value),
+                )
 
     await db.commit()
 
@@ -441,11 +472,27 @@ async def batch_upsert_ledger(
             now_ts = int(time.time())
             pts = [
                 TelemetryPoint(id=vid, v=val, ts=now_ts, q="good")
-                for vid, (_dt, val) in latest_numeric.items()
+                for vid, (_dt, _mins, val) in latest_numeric.items()
             ]
             changed_pts = await publish_points(redis, site_id=site_id, points=pts)
             if changed_pts:
                 await realtime_hub.broadcast_delta(site_id, changed_pts)
+        except Exception:
+            pass
+
+    if saved > 0 or deleted > 0:
+        try:
+            await realtime_hub.broadcast_event(
+                site_id,
+                {
+                    "type": "ledger_updated",
+                    "site_id": site_id,
+                    "operator": str(user.nickname or user.username),
+                    "operator_id": user.id,
+                    "saved": saved,
+                    "deleted": deleted,
+                },
+            )
         except Exception:
             pass
 
