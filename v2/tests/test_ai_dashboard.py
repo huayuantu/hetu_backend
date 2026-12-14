@@ -248,11 +248,11 @@ async def test_knowledge_base_seed_crud_and_tool_calling(
     token = create_access_token(seed_user.id, seed_user.username, ["admin"])
     headers = {"Authorization": f"Bearer {token}"}
 
-    # 1. 首次拉取自动初始化 6 篇养殖污水处理行业参考文档
+    # 1. 首次拉取自动初始化 8 篇养殖污水处理行业参考文档
     list_resp = await api_client.get("/api/v2/ai/kb/docs", headers=headers)
     assert list_resp.status_code == 200
     kb_list = list_resp.json()
-    assert kb_list["total"] == 6
+    assert kb_list["total"] == 8
     assert kb_list["pinned_count"] == 1
 
     # 2. 创建站点专属池体参数表

@@ -929,7 +929,7 @@ def _sanitize_card_config(
     if isinstance(precision, (int, float)):
         out["precision"] = max(0, min(4, int(precision)))
     else:
-        out["precision"] = 2
+        out["precision"] = 0 if card_type == "counter" else 2
 
     if card_type == "number":
         raw_min = cfg.get("min")
@@ -950,6 +950,10 @@ def _sanitize_card_config(
         out["max"] = round(max_v, 3)
         out["safeMin"] = round(smin, 3)
         out["safeMax"] = round(smax, 3)
+    elif card_type == "counter":
+        raw_daily = cfg.get("dailyTarget")
+        if isinstance(raw_daily, (int, float)) and float(raw_daily) > 0:
+            out["dailyTarget"] = round(float(raw_daily), 3)
     elif card_type in {"line", "bar"}:
         ti = str(cfg.get("timeInterval") or "15min")
         out["timeInterval"] = ti if ti in {"5min", "15min", "1hour"} else "15min"
@@ -1003,8 +1007,8 @@ async def compose_dashboard(
         "你的职责是根据真实站点点位清单、实时读数、告警规则和用户意图，生成或优化【只读运营总览卡片方案】。\n"
         "严格遵守以下规则：\n"
         "1. 只能从提供的站点点位清单中选择真实存在的 variable_id，绝对禁止编造不存在的 ID。\n"
-        "2. 卡片总数建议 4~8 张（最多 10 张），优先展示高价值模拟量标尺卡（card_type='number'）与 1~2 张核心趋势折线卡（card_type='line'），尽量少放零散开关卡。\n"
-        "3. 对于 card_type='number'，config 必须包含 unit, precision, min, max, safeMin, safeMax（其中 safeMin/safeMax 是工艺目标区间，量程 min~max 必须合理覆盖当前 live 值及告警 threshold）。\n"
+        "2. 卡片总数建议 4~8 张（最多 10 张），瞬时模拟量用标尺卡（card_type='number'），累计流量/累计电量/累计运行时间等单调递增点位必须用累计计量卡（card_type='counter'），配合 1~2 张核心趋势折线卡（card_type='line'），尽量少放零散开关卡。\n"
+        "3. 对于 card_type='number'，config 必须包含 unit, precision, min, max, safeMin, safeMax（量程 min~max 合理覆盖当前 live 值及告警 threshold）；对于 card_type='counter'，config 仅包含 unit、precision（通常 0 或 1）及可选 dailyTarget（日参考目标），不要编造 min/max/safeMin/safeMax。\n"
         "4. 每张卡片必须提供简明中文 title 和 1 句 reason（解释为什么选它以及量程/目标区间设定依据，不超过 40 字）。\n"
         "5. 必须且只能输出合法 JSON 对象，格式如下：\n"
         '{"reply": "一句中文总结本次方案思路", "cards": [{"variable_id": 1, "title": "总排口出水 COD", "card_type": "number", "reason": "已关联 50 mg/L 告警，量程设为 0~60", "config": {"unit": "mg/L", "precision": 1, "min": 0, "max": 60, "safeMin": 10, "safeMax": 35}}]}'
@@ -1056,7 +1060,7 @@ async def compose_dashboard(
             continue
         var = var_by_id[vid]
         ctype = str(item.get("card_type") or "number")
-        if ctype not in {"number", "switch", "line", "bar"}:
+        if ctype not in {"number", "counter", "switch", "line", "bar"}:
             ctype = "number"
         title = str(item.get("title") or var.details or var.name).strip()[:60]
         reason = str(item.get("reason") or "").strip()[:120]
